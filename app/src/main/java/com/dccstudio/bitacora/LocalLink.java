@@ -1,4 +1,4 @@
-package cl.bitacora.app;
+package com.dccstudio.bitacora;
 
 import android.content.Context;
 import android.net.*;

@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace 'cl.bitacora.app'
+    namespace 'com.dccstudio.bitacora'
     compileSdk 36
     defaultConfig {
-        applicationId 'cl.bitacora.app'
+        applicationId 'com.dccstudio.bitacora'
         minSdk 26
         targetSdk 36
         versionCode 1

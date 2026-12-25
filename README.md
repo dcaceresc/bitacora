@@ -17,6 +17,10 @@ Al abrir Bitácora, el integrante también intenta sincronizar. Si cambia la IP 
 
 Cada instalación corresponde a una casa y una persona. La invitación es reutilizable y no se puede revocar desde la aplicación. El nombre lo define el dueño. Las tareas nuevas requieren sincronización antes de poder generar avisos. El dueño debe conservar los datos de la aplicación. Borrarlos o desinstalarla elimina la casa y su clave. No hay respaldo en la nube.
 
+## Cambio de paquete
+
+Android instala `com.dccstudio.bitacora` como una aplicación independiente. La casa, las tareas y las invitaciones de la aplicación anterior no se transfieren automáticamente. Conserva la instalación anterior mientras necesites consultar sus datos. En la nueva aplicación, crea la casa y comparte los nuevos datos de acceso.
+
 ## Desarrollo
 
 Abre la raíz en Android Studio con JDK 21 y Android SDK 36 o ejecuta lo siguiente con `ANDROID_HOME` y `JAVA_HOME` configurados.
