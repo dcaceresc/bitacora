@@ -13,6 +13,8 @@ import java.util.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
+    static final int DRIVE_AUTH = 801;
+    private DrivePanel drive;
     Palette colors;
     private Palette.Mode mode;
     private boolean reopenSettings;
@@ -26,6 +28,7 @@ public final class MainActivity extends Activity {
             if (!active) return;
             if (System.currentTimeMillis() >= nextRender) render();
             if (!busy && !polling && SyncJob.wifiCode(code())) connect(code(),true);
+            if (!busy) drive.tick();
             handler.postDelayed(this,8000);
         }
     };
@@ -123,11 +126,13 @@ public final class MainActivity extends Activity {
                 status="";
 
                 busy=polling=switching=false;
+                drive=new DrivePanel(this);
                 navigation=new Navigation(this);
                 navigation.header(bar);
                 scroll.scrollTo(0,0);
                 render();
-                if (active) startHome();
+                if (requestDrive) drive.authorize();
+                else if (active) startHome();
                 if (openJoin) { openJoin=false; join(); }
             });
         });
@@ -140,7 +145,8 @@ public final class MainActivity extends Activity {
     }
 
     void logout() {
-        profile(null,null,null);
+        if (Store.prefs(this).contains("google_email") && GoogleLogin.ENABLED) GoogleLogin.signOut(this);
+        else profile(null,null,null);
     }
 
     void localAccounts() {
@@ -187,6 +193,8 @@ public final class MainActivity extends Activity {
         });
         if (Store.read(this)!=null)
             button(body,"+  Crear o unirme a otro hogar",true,() -> change(() -> Profiles.newHome(this),false));
+        if (DriveSync.enabled(this))
+            button(body,"Buscar hogares en Drive",false,() -> { go(tab); drive.discover(); });
         showScreen("Cambiar hogar",body);
     }
 
@@ -223,7 +231,8 @@ public final class MainActivity extends Activity {
                         .putExtra(Settings.EXTRA_CHANNEL_ID,Reminder.CHANNEL)));
         if (Build.VERSION.SDK_INT >= 31)
             button(body,"Alarmas y recordatorios",false,this::exactAlarmSettings);
-        label(body,"Perfil local · Los datos quedan en este teléfono.",15,colors.muted);
+        if (Store.prefs(this).contains("google_email")) drive.account(body);
+        else label(body,"Perfil local · Los datos quedan en este teléfono.",15,colors.muted);
         button(body,"Notificaciones",false,() -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
@@ -351,6 +360,7 @@ public final class MainActivity extends Activity {
                 Store.save(this,h);
             }
             host();
+            drive.sync(false);
             household();
             message("Integrante eliminado. El código de acceso cambió.");
         } catch (JSONException | SecurityException e) { message("No se pudo quitar al integrante."); }
@@ -359,6 +369,10 @@ public final class MainActivity extends Activity {
     void invitations() {
         JSONObject h=Store.read(this);
         if (h==null) {
+            if (DriveSync.enabled(this) && !drive.checked() && !Store.prefs(this).getBoolean("newHome",false)) {
+                message("Espera a que termine la consulta de Drive.");
+                return;
+            }
             join();
             return;
         }
@@ -384,6 +398,30 @@ public final class MainActivity extends Activity {
         showScreen("Invitar / Unirse",body);
     }
 
+    void driveGranted(String email) { drive.granted(email); }
+    void driveReady() {
+        handler.removeCallbacks(autoSync);
+        if (active) handler.postDelayed(autoSync,8000);
+    }
+    boolean isResumedForDrive() { return active && !switching; }
+
+    void driveUpdated() {
+        if (switching) return;
+        render();
+        if (active && Store.read(this)!=null) {
+            askNotifications();
+            if (code().isEmpty()) {
+                if (link==null) host();
+                else refreshHostedAccess();
+            }
+        }
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        drive.result(request,result,data);
+    }
+
     void message(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private String code() { return Store.prefs(this).getString("code",""); }
 
@@ -400,6 +438,7 @@ public final class MainActivity extends Activity {
         decor.setSystemUiVisibility(colors.dark ? flags & ~icons : flags | icons);
         getWindow().setStatusBarColor(colors.canvas);
         getWindow().setNavigationBarColor(colors.surface);
+        drive = new DrivePanel(this);
         navigation=new Navigation(this);
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -442,10 +481,11 @@ public final class MainActivity extends Activity {
 
     private void startHome() {
         handler.removeCallbacks(autoSync);
-        if (!signedIn()) {
+        if (!signedIn() || (Store.prefs(this).contains("google_email") && !DriveSync.enabled(this))) {
             render();
             return;
         }
+        drive.tick();
         handler.postDelayed(autoSync,8000);
         render();
         if (Store.read(this) != null) {
@@ -507,6 +547,7 @@ public final class MainActivity extends Activity {
                 current.serve(getApplicationContext(), () -> runOnUiThread(() -> {
                     if (link != current) return;
                     if (refreshHostedAccess()) {
+                        drive.sync(false);
                         return;
                     }
                     status = "Hogar disponible en la red local.";
@@ -619,6 +660,7 @@ public final class MainActivity extends Activity {
             Store.prefs(this).edit().remove("removed").apply();
             Store.save(this,created);
             host();
+            drive.sync(false);
             askNotifications();
         });
     }
@@ -653,6 +695,7 @@ public final class MainActivity extends Activity {
                         status="Hogar conectado";
                         home();
                         askNotifications();
+                        drive.sync(false);
                     });
                 } catch (Exception e) {
                     runOnUiThread(() -> {
@@ -683,6 +726,7 @@ public final class MainActivity extends Activity {
                     }
                     Store.save(this,h);
                     render();
+                    drive.sync(false);
                 } catch (JSONException e) { message("No se pudo reasignar la tarea."); }
             }
         });
@@ -824,6 +868,7 @@ public final class MainActivity extends Activity {
                 tab=2;
             }
             if (SyncJob.wifiCode(code()) && !polling) connect(code(),true);
+            drive.sync(false);
         });
     }
 
@@ -873,6 +918,7 @@ public final class MainActivity extends Activity {
         }
         if (SyncJob.wifiCode(code())) sync(code());
         else render();
+        drive.sync(false);
     }
 
     void selectDay(java.time.LocalDate day) {
@@ -884,7 +930,8 @@ public final class MainActivity extends Activity {
         if (!screens.isEmpty() && !switching && page.getChildCount()==1 && page.getChildAt(0)==screens.peek()) return;
         nextRender = Long.MAX_VALUE;
         page.removeAllViews();
-        boolean showMenu=!switching && signedIn();
+        boolean showMenu=!switching && signedIn() &&
+                (!Store.prefs(this).contains("google_email") || DriveSync.enabled(this));
         bar.setVisibility(showMenu ? View.VISIBLE : View.GONE);
         navigation.menuState(menuOpen());
         bottom.setVisibility(View.GONE);
@@ -903,8 +950,25 @@ public final class MainActivity extends Activity {
             navigation.welcome(page);
             return;
         }
+        boolean cloud=DriveSync.enabled(this);
+        if (Store.prefs(this).contains("google_email") && !cloud) {
+            label(page,"Bitácora",34,colors.accent);
+            label(page,"Conecta tu Google Drive",25,colors.text);
+            label(page,"Recupera tu hogar y tus tareas con "+Store.prefs(this).getString("google_email","")+".",16,colors.muted);
+            if (GoogleLogin.ENABLED) button(page,"Dar permiso a Drive",true,drive::authorize);
+            else label(page,"Instala la versión con Google para acceder a este perfil.",16,colors.muted);
+            button(page,"Cerrar sesión",false,this::logout);
+            return;
+        }
         JSONObject h = Store.read(this);
         if (h == null) {
+            if (cloud && !drive.checked() && !Store.prefs(this).getBoolean("newHome",false)) {
+                label(page,"Buscando tu hogar",25,colors.text);
+                label(page,drive.status(),16,colors.muted);
+                if (drive.loading()) add(page,new ProgressBar(this),24);
+                else button(page,"Reintentar",true,() -> drive.sync(false));
+                return;
+            }
             label(page,"Hola, "+Profiles.name(this),30,colors.text);
             if (Store.prefs(this).getBoolean("removed",false))
                 label(page,"El dueño quitó tu acceso al hogar.",17,colors.warning);
@@ -913,11 +977,14 @@ public final class MainActivity extends Activity {
                 button(page,"Crear hogar",true,this::create);
                 button(page,"Unirme a un hogar",false,this::join);
             }
-            label(page,status,15,colors.muted);
+            label(page,cloud?drive.status():status,15,colors.muted);
             return;
         }
         navigation.tabs(bottom,tab);
-        String info=status;
+        String info=cloud ? drive.status() : status;
+        if (cloud && !status.isEmpty() && !DriveData.GUEST.equals(code())) info=status+"\n"+info;
+        if (cloud && DriveData.GUEST.equals(code()) && !Store.prefs(this).contains("taskUri"))
+            button(page,"Reconectar archivos de Drive",true,drive::pick);
         if (!Reminder.enabled(this)) button(page,"Activar notificaciones",false,() -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));

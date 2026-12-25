@@ -34,6 +34,10 @@ final class Navigation {
         center(page,"Las tareas de tu hogar, en un solo lugar.",17,app.colors.muted);
         Space gap=new Space(app);
         page.addView(gap,new LinearLayout.LayoutParams(-1,dp(38)));
+        if (GoogleLogin.ENABLED) {
+            app.button(page,"Iniciar sesión con Google",true,() -> GoogleLogin.start(app));
+            center(page,"Después te pediremos permiso para recuperar tu hogar desde Google Drive.",14,app.colors.muted);
+        }
         app.button(page,"Cuentas sin conexión",false,app::localAccounts);
     }
 
