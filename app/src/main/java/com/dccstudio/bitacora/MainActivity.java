@@ -17,7 +17,17 @@ public final class MainActivity extends Activity {
     private static final int PALE = 0xffdceee5, WHITE = 0xffffffff;
     private LinearLayout page;
     private LocalLink link;
-    private boolean active, busy;
+    private boolean active, busy, polling;
+    private long nextRender = Long.MAX_VALUE;
+    private final Runnable autoSync = new Runnable() {
+        @Override public void run() {
+            if (!active) return;
+            if (System.currentTimeMillis() >= nextRender) render();
+            if (!busy && !polling && SyncJob.wifiCode(code())) connect(code(),true);
+            handler.postDelayed(this,8000);
+        }
+    };
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private String status = "";
     private final SimpleDateFormat date = new SimpleDateFormat("EEE d MMM · HH:mm", new Locale("es","CL"));
 
@@ -87,6 +97,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         active = true;
+        handler.postDelayed(autoSync,8000);
         render();
         if (Store.read(this) != null) {
             if (code().isEmpty()) host();
@@ -102,12 +113,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         active = false;
+        handler.removeCallbacks(autoSync);
         if (link != null) link.close();
         link = null;
         super.onStop();
     }
 
     private void host() {
+        try { ownerHome(); } catch (JSONException e) { message("Revisa el hogar."); return; }
         if (link != null) link.close();
         LocalLink current = new LocalLink();
         link = current;
@@ -132,40 +145,49 @@ public final class MainActivity extends Activity {
     }
 
     private void sync(String invitation) {
+        if (SyncJob.wifiCode(invitation) && invitation.equals(code())) connect(invitation,false);
+    }
+
+    private void connect(String invitation, boolean automatic) {
         if (busy) return;
-        String old = code();
-        int separator = invitation.indexOf('|');
-        if (!old.isEmpty() && (separator < 0 || !old.substring(old.indexOf('|')).equals(
-                invitation.substring(separator)))) {
-            message("Usa la invitación actualizada del mismo integrante.");
-            return;
+        if (automatic) polling = true;
+        else {
+            busy = true;
+            status = "Sincronizando…";
+            render();
         }
-        busy = true;
-        status = "Sincronizando…";
-        render();
-        new Thread(() -> {
+        SyncJob.worker.execute(() -> {
             try {
-                JSONObject local = Store.read(this);
-                JSONArray done = local == null ? new JSONArray() : House.completed(local);
-                JSONObject result = LocalLink.fetch(this, invitation, done);
+                boolean changed = SyncJob.pull(getApplicationContext(),invitation);
+                SyncJob.schedule(getApplicationContext());
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
-                    busy = false;
-                    Store.prefs(this).edit().putString("code", invitation)
-                            .putString("data", result.toString()).apply();
-                    status = "Última sincronización · "+date.format(new Date());
-                    Reminder.refresh(this);
+                    if (automatic) polling = false;
+                    else busy = false;
+                    if (automatic && (busy || (!changed && status.startsWith("Actualización automática")))) return;
+                    if (Store.prefs(this).getBoolean("removed",false)) {
+                        render();
+                        return;
+                    }
+                    status = "Actualización automática · "+date.format(new Date());
                     render();
-                    if (active) askNotifications();
+                    if (active && !automatic) askNotifications();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    busy = false;
-                    status = "No se pudo sincronizar. Revisa la invitación y la Wi-Fi. El dueño debe abrir Bitácora.";
-                    if (!isDestroyed()) render();
+                    if (isDestroyed()) return;
+                    if (automatic) {
+                        polling = false;
+                        if (busy || !status.startsWith("Actualización automática")) return;
+                        status = "Sin conexión · Reintentando automáticamente";
+                    } else {
+                        busy = false;
+                        status = Invitation.error(e);
+                    }
+                    render();
                 });
             }
-        }).start();
+        });
     }
 
     private void askNotifications() {
@@ -213,30 +235,54 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private JSONObject ownerHome() throws JSONException {
+        synchronized (Store.class) {
+            JSONObject home=Store.read(this);
+            if (home==null || !code().isEmpty()) throw new SecurityException();
+            if (!home.has("homeId") || !home.has("access")) {
+                HomeAccess.ensure(home);
+                Store.save(this,home);
+            }
+            return home;
+        }
+    }
+
     private void join() {
-        LinearLayout body = column();
-        label(body,"Pega tu invitación personal. Ambos teléfonos deben estar en la misma Wi-Fi.",16,MUTED);
-        EditText key = input(body,"Invitación",160);
-        form("Conectar con la casa",body,"Conectar",() -> sync(value(key)));
-    }
-
-    private void share(String key) {
-        String invite = link == null ? null : link.invitation(key);
-        if (invite == null) { message("Conecta la casa a la Wi-Fi para invitar."); return; }
-        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT,invite),"Enviar solo a este integrante"));
-    }
-
-    private void invite() {
-        LinearLayout body = column();
-        EditText name = input(body,"Nombre del integrante",32);
-        label(body,"Comparte el código en privado. Quien lo tenga podrá acceder a sus tareas.",15,MUTED);
-        form("Invitar a la casa",body,"Invitar",() -> {
-            JSONObject h = Store.read(this);
-            String key = House.invite(h,value(name));
-            Store.save(this,h);
-            render();
-            share(key);
+        LinearLayout body=column();
+        label(body,"Pide ambos datos al dueño. Deben estar en la misma red con Bitácora abierta.",16,MUTED);
+        EditText homeId=input(body,"ID del hogar",20);
+        EditText secret=input(body,"Código de acceso",36);
+        homeId.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        secret.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText person=input(body,"Tu nombre",32);
+        Map<String,String> attempts=new HashMap<>();
+        form("Unirme a un hogar",body,"Unirme",() -> {
+            String id,access;
+            try {
+                id=HomeAccess.normalize(value(homeId),8);
+                access=HomeAccess.normalize(value(secret),16);
+            } catch (IllegalArgumentException e) { message(e.getMessage()); return; }
+            String member=attempts.computeIfAbsent(id,k -> UUID.randomUUID().toString());
+            String name=value(person);
+            busy=true;
+            SyncJob.worker.execute(() -> {
+                try {
+                    SyncJob.join(getApplicationContext(),id,access,name,member);
+                    runOnUiThread(() -> {
+                        busy=false;
+                        if (isDestroyed()) return;
+                        status="Hogar conectado";
+                        render();
+                        askNotifications();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        busy=false;
+                        message(Invitation.error(e));
+                        render();
+                    });
+                }
+            });
         });
     }
 
@@ -298,7 +344,7 @@ public final class MainActivity extends Activity {
             label(page,"Reparte las tareas y recibe un aviso cuando sea hora de hacerlas.",18,MUTED);
             if (!busy) {
                 button(page,"Crear una casa",true,this::create);
-                button(page,"Tengo una invitación",false,this::join);
+                button(page,"Unirme a un hogar",false,this::join);
             }
             label(page,status,15,MUTED);
             return;
@@ -331,12 +377,9 @@ public final class MainActivity extends Activity {
         sorted.sort(Comparator.comparing((JSONObject t) -> t.optBoolean("done"))
                 .thenComparingLong(t -> t.optLong("due")));
         if (owner) {
-            button(page,"+   Invitar integrante",false,this::invite);
-            members.keys().forEachRemaining(k -> {
-                if (!House.OWNER.equals(k))
-                    button(page,"Reenviar invitación a "+members.optString(k),false,() -> share(k));
-            });
-        } else if (!busy) button(page,"Actualizar invitación",false,this::join);
+            label(page,"ID del hogar · "+HomeAccess.display(h.optString("homeId")),16,GREEN);
+            label(page,"Código de acceso · "+HomeAccess.display(h.optString("access")),16,GREEN);
+        }
 
         label(page,"Pendientes · "+pending,21,INK).setPadding(0,dp(18),0,0);
         if (pending == 0) label(page,"Todo al día",16,MUTED);

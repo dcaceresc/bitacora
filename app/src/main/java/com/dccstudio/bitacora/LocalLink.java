@@ -2,8 +2,6 @@ package com.dccstudio.bitacora;
 
 import android.content.Context;
 import android.net.*;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import java.io.*;
 import java.net.*;
 import java.security.*;
@@ -15,14 +13,14 @@ import org.json.*;
 
 final class LocalLink implements Closeable {
     private static final int PORT = 42371;
-    private static final String ALIAS = "bitacora";
     private volatile ServerSocket listener;
     private volatile boolean closed;
-    private volatile String prefix;
+
 
     static InetAddress wifi(Context c) throws IOException {
         ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
         Network network = cm.getActiveNetwork();
+        if (network == null) throw new NoRouteToHostException();
         NetworkCapabilities caps = cm.getNetworkCapabilities(network);
         LinkProperties link = cm.getLinkProperties(network);
         if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && link != null) {
@@ -31,7 +29,7 @@ final class LocalLink implements Closeable {
                 if (ip instanceof Inet4Address && ip.isSiteLocalAddress()) return ip;
             }
         }
-        throw new IOException("Conéctate a la red Wi-Fi de la casa.");
+        throw new NoRouteToHostException();
     }
 
     private static String pin(java.security.cert.Certificate cert) throws GeneralSecurityException {
@@ -39,60 +37,65 @@ final class LocalLink implements Closeable {
                 MessageDigest.getInstance("SHA-256").digest(cert.getEncoded()));
     }
 
-    String invitation(String key) {
-        return prefix == null ? null : prefix + key;
-    }
-
     void serve(Context c, Runnable changed) throws Exception {
         InetAddress ip = wifi(c);
-        KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
-        keys.load(null);
-        if (!keys.containsAlias(ALIAS)) {
-            KeyPairGenerator gen = KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
-            gen.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
-                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384,
-                            KeyProperties.DIGEST_SHA512).build());
-            gen.generateKeyPair();
+        String id,access;
+        synchronized (Store.class) {
+            if (closed || !Store.prefs(c).getString("code","").isEmpty()) return;
+            JSONObject home=Store.read(c);
+            id=home.getString("homeId");
+            access=home.getString("access");
         }
-        KeyManagerFactory km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        km.init(keys, null);
+        HomeDiscovery discovery=new HomeDiscovery(c,id);
+        HouseIdentity identity = HouseIdentity.load();
         SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(km.getKeyManagers(), null, null);
+        tls.init(new KeyManager[]{identity}, null, null);
         try (ServerSocket server = tls.getServerSocketFactory().createServerSocket()) {
             listener = server;
             if (closed) return;
             server.setReuseAddress(true);
             server.bind(new InetSocketAddress(ip, PORT));
-            prefix = ip.getHostAddress()+"|"+pin(keys.getCertificate(ALIAS))+"|";
+            String fingerprint=pin(identity.certificate);
+            discovery.advertise(PORT,fingerprint,HomeAccess.proof(id,access,fingerprint));
             changed.run();
             while (!closed) {
                 try (Socket socket = server.accept()) {
                     socket.setSoTimeout(5000);
                     JSONObject request = read(socket);
                     JSONObject response;
+                    boolean updated;
                     synchronized (Store.class) {
                         if (closed) return;
                         JSONObject house = Store.read(c);
-                        response = House.sync(house, request.getString("key"), request.getJSONArray("done"));
-                        Store.save(c, house);
+                        if (house==null || !id.equals(house.optString("homeId")) ||
+                                !Store.prefs(c).getString("code","").isEmpty()) return;
+                        String member=request.getString("key");
+                        if (request.has("access")) {
+                            response=HomeAccess.join(house,request.getString("homeId"),request.getString("access"),
+                                    request.getString("name"),member);
+                        } else if (!id.equals(request.optString("homeId",id))) {
+                            response=new JSONObject().put("otherHome",true);
+                        } else if (!house.getJSONObject("members").has(member)) {
+                            response=new JSONObject().put("removed",true).put("homeId",id);
+                        } else {
+                            response=House.sync(house,member,request.getJSONArray("done"),request.optJSONArray("creates"));
+                        }
+                        updated = !house.toString().equals(Store.prefs(c).getString("data",null));
+                        if (updated) Store.save(c, house);
                     }
-                    changed.run();
+                    if (updated) changed.run();
                     write(socket, response);
-                } catch (IOException | JSONException | SecurityException badRequest) {
+                } catch (IOException | JSONException | SecurityException | IllegalArgumentException | java.time.DateTimeException badRequest) {
                     if (server.isClosed()) return;
                 }
             }
-        } finally { prefix = null; }
+        } finally { discovery.stop(); }
     }
 
-    static JSONObject fetch(Context c, String code, JSONArray done) throws Exception {
-        String[] parts = code.split("[|]", -1);
-        if (parts.length != 3 || !parts[0].matches("[0-9.]{7,15}") ||
-                !parts[1].matches("[A-Za-z0-9_-]{43}") || !parts[2].matches("[a-f0-9-]{36}"))
-            throw new IllegalArgumentException("Revisa la invitación.");
+    static JSONObject fetch(Context c, Invitation invite, JSONObject request) throws Exception {
         wifi(c);
-        InetAddress ip = InetAddress.getByName(parts[0]);
-        if (!(ip instanceof Inet4Address) || !ip.isSiteLocalAddress()) throw new IOException();
+        InetAddress ip = InetAddress.getByName(invite.host);
+        if (!(ip instanceof Inet4Address) || !ip.isSiteLocalAddress()) throw new IllegalArgumentException();
         // The invitation pins the owner's self-signed certificate before sending the member key.
         X509TrustManager trust = new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
@@ -101,7 +104,7 @@ final class LocalLink implements Closeable {
             }
             public void checkServerTrusted(X509Certificate[] chain, String auth) throws CertificateException {
                 try {
-                    if (chain != null && chain.length > 0 && parts[1].equals(pin(chain[0]))) return;
+                    if (chain != null && chain.length > 0 && invite.pin.equals(pin(chain[0]))) return;
                 } catch (GeneralSecurityException e) { throw new CertificateException(e); }
                 throw new CertificateException("Casa desconocida");
             }
@@ -112,7 +115,7 @@ final class LocalLink implements Closeable {
             socket.connect(new InetSocketAddress(ip, PORT), 5000);
             socket.setSoTimeout(5000);
             socket.startHandshake();
-            write(socket, new JSONObject().put("key", parts[2]).put("done", done));
+            write(socket,request);
             return read(socket);
         }
     }
@@ -136,7 +139,7 @@ final class LocalLink implements Closeable {
 
     public void close() {
         closed = true;
-        prefix = null;
+
         try { if (listener != null) listener.close(); } catch (IOException ignored) {}
     }
 }
