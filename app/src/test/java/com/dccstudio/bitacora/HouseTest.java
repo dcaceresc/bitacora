@@ -48,4 +48,58 @@ public class HouseTest {
         assertThrows(IllegalArgumentException.class, () -> House.assign(home,House.OWNER," ",future));
         assertThrows(IllegalArgumentException.class, () -> House.assign(home,House.OWNER,"Regar",1));
     }
+
+    @Test public void weeklyCompletionDoesNotLeakIntoNextOccurrence() throws Exception {
+        JSONObject home = House.create("Casa","Paz");
+        String key = House.invite(home,"Ana");
+        House.assign(home,key,"Lavar",future,7);
+        JSONObject first = House.sync(home,key,new JSONArray());
+        first.getJSONArray("tasks").getJSONObject(0).put("done",true);
+        JSONArray done = House.completed(first);
+        House.sync(home,key,done);
+        JSONObject task = home.getJSONArray("tasks").getJSONObject(0);
+        long next = House.advance(task,future);
+        House.refresh(home,next-1);
+        assertTrue(task.getBoolean("done"));
+        House.refresh(home,next);
+        assertEquals(next,task.getLong("due"));
+        House.sync(home,key,done);
+        House.sync(home,key,new JSONArray().put(1));
+        assertFalse(task.getBoolean("done"));
+    }
+
+    @Test public void customIntervalSkipsMissedDaysAndKeepsLocalHour() throws Exception {
+        java.time.ZonedDateTime start = java.time.ZonedDateTime.of(2032,3,12,9,30,0,0,
+                java.time.ZoneId.of("America/New_York"));
+        long due = start.toInstant().toEpochMilli();
+        JSONObject t = new JSONObject().put("start",due).put("due",due).put("days",3)
+                .put("zone",start.getZone().getId()).put("done",true);
+        long next = House.advance(t,start.plusDays(10).toInstant().toEpochMilli());
+        assertEquals(start.plusDays(9).toInstant().toEpochMilli(),t.getLong("due"));
+        assertEquals(start.plusDays(12).toInstant().toEpochMilli(),next);
+        assertFalse(t.getBoolean("done"));
+    }
+
+    @Test public void oneTimeTaskStaysDoneAndInvalidIntervalIsRejected() throws Exception {
+        JSONObject home = House.create("Casa","Paz");
+        House.assign(home,House.OWNER,"Lavar",future);
+        JSONObject task = home.getJSONArray("tasks").getJSONObject(0).put("done",true);
+        assertEquals(Long.MAX_VALUE,House.advance(task,future+86400000L));
+        assertTrue(task.getBoolean("done"));
+        assertThrows(IllegalArgumentException.class, () -> House.assign(home,House.OWNER,"X",future,-1));
+        assertThrows(IllegalArgumentException.class, () -> House.assign(home,House.OWNER,"X",future,3651));
+    }
+
+    @Test public void repeatedPullsReceiveOnlyNewAssignmentsForThisMember() throws Exception {
+        JSONObject home = House.create("Casa","Paz");
+        String key = House.invite(home,"Ana");
+        JSONObject last = House.sync(home,key,new JSONArray());
+        House.assign(home,House.OWNER,"Privada",future);
+        House.assign(home,key,"Regar",future,2);
+        for (int i=0; i<3; i++) {
+            last = House.sync(home,key,House.completed(last));
+            assertEquals(1,last.getJSONArray("tasks").length());
+            assertEquals(2,last.getJSONArray("tasks").getJSONObject(0).getInt("days"));
+        }
+    }
 }
