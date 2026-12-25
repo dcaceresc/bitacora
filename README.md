@@ -33,7 +33,7 @@ La aplicación conserva el estado necesario para sincronizar los dispositivos si
 
 1. En el proyecto que contiene los clientes OAuth de Bitácora, habilita [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
 2. En [Acceso a datos](https://console.cloud.google.com/auth/scopes), configura los [permisos de Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) `https://www.googleapis.com/auth/drive.appdata` y `https://www.googleapis.com/auth/drive.file`. Si el proyecto está en pruebas, añade las cuentas del dueño y del invitado en [Público](https://console.cloud.google.com/auth/audience).
-3. Instala la versión con Google en ambos teléfonos con `./gradlew installDebug`. En cada teléfono, inicia sesión con la cuenta de esa persona y autoriza Drive. Si cancelaste la autorización, pulsa **Dar permiso a Drive**.
+3. Instala la versión con Google en ambos teléfonos con `./instalar-wifi.sh`. En cada teléfono, inicia sesión con la cuenta de esa persona y autoriza Drive. Si cancelaste la autorización, pulsa **Dar permiso a Drive**.
 
 ## Invitar y unirse con dos datos
 
@@ -61,7 +61,7 @@ La cuenta identifica el perfil local y permite rellenar el nombre al crear la ca
 1. Crea un proyecto en [Google Auth Platform](https://console.cloud.google.com/auth/overview), indica el nombre y el correo de soporte, configura el público y agrega las cuentas de prueba si corresponde.
 2. Crea el cliente OAuth de Android para `com.dccstudio.bitacora` con la huella SHA-1 de la firma que uses. Puedes comprobarla con `./gradlew :app:signingReport`. El APK de prueba actual usa `65:6D:EA:53:37:C1:91:1B:84:DC:F0:08:C2:96:CE:82:33:C1:7C:C0`. La clave de depuración local se conserva en `app/.local/` fuera de Git.
 3. En el mismo proyecto crea un cliente OAuth de tipo aplicación web. Añade a `local.properties` una línea como `BITACORA_GOOGLE_WEB_ID=123456789-ejemplo.apps.googleusercontent.com` con el ID real. Nunca incluyas el secreto del cliente.
-4. Ejecuta `./gradlew assembleDebug` con acceso a internet para descargar Credential Manager y Google ID. Instala el APK generado con `./gradlew installDebug` y pulsa **Iniciar sesión con Google**. Sin ID web Gradle compila la variante local sin el botón.
+4. Ejecuta `./gradlew assembleDebug` con acceso a internet para descargar Credential Manager y Google ID. Instala el APK generado con `./instalar-wifi.sh` y pulsa **Iniciar sesión con Google**. Sin ID web Gradle compila la variante local sin el botón.
 5. Comprueba la selección de cuenta, la cancelación, la persistencia al reabrir y el cierre de sesión. Del perfil se guardan el nombre, el correo y la dirección de la foto. No guarda ni comparte el token de Google.
 
 Consulta la [guía de Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation).
@@ -77,6 +77,22 @@ Cada tarea pendiente del hogar activo avisa en el teléfono de la persona asigna
 Permite las notificaciones. En Android 12 o superior, si aparece **Permitir avisos puntuales**, pulsa el botón y autoriza **Alarmas y recordatorios**. En **Configuración → Sonido y vibración** puedes revisar el canal de avisos.
 
 Puedes cerrar Bitácora desde aplicaciones recientes. Los avisos se programan localmente y se restauran al reiniciar el dispositivo. Si usas **Forzar detención**, vuelve a abrir la aplicación. Android puede demorar avisos próximos entre sí en reposo profundo. El modo No molestar y los ajustes del teléfono pueden silenciar la vibración.
+
+## Instalar en varios teléfonos por Wi-Fi
+
+Conecta el computador y los teléfonos a la misma red. En cada teléfono activa **Opciones de desarrollador → Depuración inalámbrica**.
+
+- Ejecuta `./instalar-wifi.sh` y elige **Vincular otro teléfono**, incluso si ya hay uno conectado. También puedes ir directamente con `./instalar-wifi.sh --vincular`. Usa primero el puerto de la ventana de vinculación y su código. Después escribe la dirección y el puerto de la pantalla principal de Depuración inalámbrica. Se instalará la aplicación en ese teléfono.
+- Consulta el estado con `./instalar-wifi.sh --listar`. Si un teléfono ya vinculado está desconectado, usa `./instalar-wifi.sh --conectar` con el puerto de conexión actual.
+- Ejecuta `./instalar-wifi.sh --todos` para instalar el mismo APK en todos los dispositivos ADB conectados por Wi-Fi. Si quieres elegir uno, ejecuta `./instalar-wifi.sh`.
+
+Para conectar y actualizar un grupo específico en una sola ejecución, sustituye estas direcciones de ejemplo por las de tus teléfonos ya vinculados.
+
+```sh
+./instalar-wifi.sh --conectar 192.168.1.20:37123 192.168.1.21:39675
+```
+
+La compilación se hace como máximo una vez por ejecución. Si un dispositivo falla, el instalador continúa con los demás y al final indica cuántos fallaron.
 
 ## Prueba con dos teléfonos sin Drive
 
