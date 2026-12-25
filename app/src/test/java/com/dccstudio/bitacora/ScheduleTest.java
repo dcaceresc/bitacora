@@ -90,6 +90,19 @@ public class ScheduleTest {
         assertFalse(house.getJSONArray("tasks").getJSONObject(0).has("start"));
     }
 
+    @Test public void staleDriveFileCannotRollbackOwnerEdit() throws Exception {
+        JSONObject house=House.create("Casa","Sol");
+        String key=House.invite(house,"Ana");
+        String channel=UUID.randomUUID().toString();
+        long due=System.currentTimeMillis()+86400000;
+        House.assign(house,key,"Riego",due,7);
+        JSONObject stale=DriveData.assignments(house,key,channel);
+        House.edit(house,1,"Plantas",due+3600000,2);
+        JSONObject fresh=House.sync(house,key,new JSONArray());
+        JSONObject merged=DriveData.merge(fresh,stale,DriveData.replies(channel,fresh),System.currentTimeMillis());
+        assertEquals(2,merged.getJSONArray("tasks").getJSONObject(0).getInt("days"));
+    }
+
     @Test public void completedSingleDisappearsButStillSyncs() throws Exception {
         JSONObject single=task(0,start,10).put("id",1).put("done",true);
         JSONArray tasks=new JSONArray().put(single);
