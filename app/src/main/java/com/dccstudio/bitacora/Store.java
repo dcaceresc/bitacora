@@ -1,4 +1,4 @@
-package cl.bitacora.app;
+package com.dccstudio.bitacora;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -6,13 +6,16 @@ import org.json.*;
 
 final class Store {
     static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences("house", Context.MODE_PRIVATE);
+        return Profiles.current(c);
     }
 
     static JSONObject read(Context c) {
         try {
             String data = prefs(c).getString("data", null);
-            return data == null ? null : new JSONObject(data);
+            if (data == null) return null;
+            JSONObject house = new JSONObject(data);
+            House.refresh(house, System.currentTimeMillis());
+            return house;
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 

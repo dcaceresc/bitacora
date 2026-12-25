@@ -1,14 +1,34 @@
 apply plugin: 'com.android.application'
 
+def local = new Properties()
+if (rootProject.file('local.properties').exists()) {
+    rootProject.file('local.properties').withInputStream { local.load(it) }
+}
+def webId = providers.gradleProperty('BITACORA_GOOGLE_WEB_ID').getOrElse(
+        local.getProperty('BITACORA_GOOGLE_WEB_ID', '')).trim()
+if (webId && !(webId ==~ /[a-zA-Z0-9-]+[.]apps[.]googleusercontent[.]com/)) {
+    throw new GradleException('Revisa BITACORA_GOOGLE_WEB_ID')
+}
+
 android {
-    namespace 'cl.bitacora.app'
+    sourceSets.main.java.srcDir(webId ? 'src/google/java' : 'src/local/java')
+    if (file('.local/bitacora-debug.jks').exists()) {
+        signingConfigs.debug {
+            storeFile file('.local/bitacora-debug.jks')
+            storePassword 'android'
+            keyAlias 'debug'
+            keyPassword 'android'
+        }
+    }
+    namespace 'com.dccstudio.bitacora'
     compileSdk 36
     defaultConfig {
-        applicationId 'cl.bitacora.app'
+        applicationId 'com.dccstudio.bitacora'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 3
+        versionName '0.2.0'
+        if (webId) resValue 'string', 'web_client_id', webId
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -17,6 +37,13 @@ android {
 }
 
 dependencies {
+    implementation "com.google.zxing:core:3.5.0"
+    if (webId) {
+        implementation 'androidx.credentials:credentials:1.3.0'
+        implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+        implementation 'com.google.android.gms:play-services-auth:21.1.1'
+        implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+    }
     testImplementation 'junit:junit:4.13.2'
     testImplementation "org.json:json:20250517"
 }
