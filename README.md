@@ -37,10 +37,10 @@ La aplicación conserva el estado necesario para sincronizar los dispositivos si
 
 ## Invitar y unirse con dos datos
 
-1. En el teléfono del dueño, abre **☰ → Invitar / Unirse**. Comparte en privado el **ID del hogar** y el **Código de acceso**. Mantén Bitácora abierta con ese hogar activo.
-2. En el segundo teléfono, elige **Unirme a un hogar**. Si ya tienes uno, entra en **☰ → Invitar / Unirse → Unirme a otro hogar**. Escribe ambos datos y pulsa **Unirme**. Se admiten minúsculas y los guiones son opcionales.
+1. En el teléfono del dueño, abre **☰ → Invitar / Unirse**. Muestra el **QR de acceso** o comparte en privado el **ID del hogar** y el **Código de acceso**. El QR contiene los mismos datos. Mantén Bitácora abierta con ese hogar activo.
+2. En el segundo teléfono, elige **Unirme a un hogar**. Si ya tienes uno, entra en **☰ → Invitar / Unirse → Unirme a otro hogar**. Pulsa **Escanear QR**, permite la cámara, apunta al QR del dueño y pulsa **Unirme** para confirmar. También puedes escribir los dos datos sin usar la cámara. El lector procesa las imágenes en el teléfono. Se admiten minúsculas y los guiones son opcionales.
 3. La aplicación localiza el teléfono del dueño en la red y registra el nombre del perfil. Cada integrante ve los nombres de los demás, incluido el dueño, al asignar tareas, pero solo recibe su propia lista de tareas. Si crea tareas sin conexión, se guardan hasta que el dueño confirme su recepción. Las tareas para otras personas se entregan cuando sus teléfonos sincronizan con el dueño. Si dos perfiles tienen el mismo nombre, se añade un número para distinguirlos.
-4. Para quitar a alguien, el dueño entra en **☰ → Mi hogar → Quitar a…** y confirma. Las tareas pasan al dueño, el ID permanece y el código de acceso cambia. Los demás integrantes siguen conectados. El teléfono retirado deja de recibir tareas y, al volver a sincronizar con el dueño, se desactivan los recordatorios de ese hogar. No se pueden borrar a distancia las copias guardadas sin conexión. Si el integrante tenía permisos antiguos de Drive, la aplicación intenta retirarlos al sincronizar con Drive.
+4. Para quitar a alguien, el dueño entra en **☰ → Mi hogar → Quitar a…** y confirma. Las tareas pasan al dueño, el ID permanece y el código de acceso cambia y se genera un QR nuevo. Los demás integrantes siguen conectados. El teléfono retirado deja de recibir tareas y, al volver a sincronizar con el dueño, se desactivan los recordatorios de ese hogar. No se pueden borrar a distancia las copias guardadas sin conexión. Si el integrante tenía permisos antiguos de Drive, la aplicación intenta retirarlos al sincronizar con Drive.
 
 ## Recuperar una casa
 
@@ -98,7 +98,7 @@ La compilación se hace como máximo una vez por ejecución. Si un dispositivo f
 
 1. Instala el mismo APK en ambos teléfonos con Android 8 o superior, conéctalos a la misma Wi-Fi y permite las notificaciones. La red debe permitir conexiones entre dispositivos por TCP 42371.
 2. Crea un perfil local en cada teléfono. En el primero elige **Crear hogar** y abre **Invitar / Unirse**. Comprueba que el ID y el código se conservan al volver a abrir la app.
-3. En el segundo teléfono pulsa **Unirme a un hogar**. Comprueba que un código equivocado falla. Introduce ambos datos. Confirma con **Unirme** y verifica que apareces en **Mi hogar** del dueño.
+3. En el segundo teléfono pulsa **Unirme a un hogar**. Comprueba que un código equivocado falla. Pulsa **Escanear QR**, apunta al primer teléfono y comprueba que se completan los dos campos. Confirma con **Unirme** y verifica que apareces en **Mi hogar** del dueño.
 4. En el primer teléfono pulsa **Asignar tarea**, elige a la persona y fija una hora al menos diez minutos en el futuro. Comprueba que aparece en el segundo en unos segundos sin pulsar **Sincronizar ahora**.
 5. Permite los avisos puntuales en el segundo teléfono, desconéctalo de la Wi-Fi, cierra Bitácora desde recientes y bloquea la pantalla. Comprueba que recibes una notificación con vibración cinco minutos antes y otra al vencer. Marca la tarea como hecha.
 6. Reconecta el segundo teléfono. Abre Bitácora en ambos teléfonos y espera a que se sincronicen. La tarea de una sola vez debería desaparecer en ambos. Si es recurrente, comprueba que la próxima fecha sigue en **Tareas**.

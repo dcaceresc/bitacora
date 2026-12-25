@@ -37,6 +37,7 @@ android {
 }
 
 dependencies {
+    implementation "com.google.zxing:core:3.5.0"
     if (webId) {
         implementation 'androidx.credentials:credentials:1.3.0'
         implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'

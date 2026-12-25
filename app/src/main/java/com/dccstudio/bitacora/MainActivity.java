@@ -14,6 +14,8 @@ import org.json.*;
 
 public final class MainActivity extends Activity {
     static final int DRIVE_AUTH = 801;
+    private static final int SCAN_HOME=803;
+    private EditText scannedId,scannedAccess;
     private DrivePanel drive;
     Palette colors;
     private Palette.Mode mode;
@@ -386,6 +388,7 @@ public final class MainActivity extends Activity {
             label(body,HomeAccess.display(h.optString("homeId")),24,colors.accent).setTextIsSelectable(true);
             label(body,"Código de acceso",15,colors.muted);
             label(body,HomeAccess.display(h.optString("access")),20,colors.text).setTextIsSelectable(true);
+            showQr(body,h.optString("homeId"),h.optString("access"));
             label(body,"Comparte ambos datos en privado. Mantén Bitácora abierta y los dos teléfonos en la misma red.",15,colors.muted);
             availability=label(body,status,14,colors.muted);
             button(body,"Ver integrantes",false,this::household);
@@ -396,6 +399,24 @@ public final class MainActivity extends Activity {
             change(() -> Profiles.newHome(this),false);
         });
         showScreen("Invitar / Unirse",body);
+    }
+
+    private void showQr(LinearLayout body,String id,String access) {
+        try {
+            int size=dp(220);
+            com.google.zxing.common.BitMatrix matrix=new HomeQr(id,access).encode(size);
+            int[] pixels=new int[size*size];
+            for (int y=0;y<size;y++) for (int x=0;x<size;x++)
+                pixels[y*size+x]=matrix.get(x,y)?android.graphics.Color.BLACK:android.graphics.Color.WHITE;
+            ImageView image=add(body,new ImageView(this),12);
+            image.setImageBitmap(android.graphics.Bitmap.createBitmap(pixels,size,size,android.graphics.Bitmap.Config.ARGB_8888));
+            image.setAdjustViewBounds(true);
+            image.setMaxHeight(size);
+            image.setContentDescription("QR de acceso al hogar");
+            label(body,"En el otro teléfono, pulsa Unirme a un hogar y luego Escanear QR.",15,colors.muted);
+        } catch (com.google.zxing.WriterException | IllegalArgumentException e) {
+            label(body,"QR no disponible. Usa los datos de arriba.",15,colors.muted);
+        }
     }
 
     void driveGranted(String email) { drive.granted(email); }
@@ -419,6 +440,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if (request==SCAN_HOME) {
+            if (result==RESULT_OK && data!=null && signedIn() && Store.read(this)==null) {
+                if (scannedId==null || !scannedId.isAttachedToWindow()) join();
+                scannedId.setText(HomeAccess.display(data.getStringExtra("id")));
+                scannedAccess.setText(data.getStringExtra("access"));
+                message("QR leído. Pulsa Unirme para confirmar.");
+            }
+            return;
+        }
         drive.result(request,result,data);
     }
 
@@ -668,8 +698,11 @@ public final class MainActivity extends Activity {
     private void join() {
         LinearLayout body=column();
         label(body,"Pide ambos datos al dueño. Deben estar en la misma red con Bitácora abierta.",16,colors.muted);
+        button(body,"Escanear QR",false,() -> startActivityForResult(new Intent(this,ScanActivity.class),SCAN_HOME));
         EditText homeId=input(body,"ID del hogar",20);
         EditText secret=input(body,"Código de acceso",36);
+        scannedId=homeId;
+        scannedAccess=secret;
         homeId.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         secret.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         TextView feedback=label(body,"",15,colors.muted);
