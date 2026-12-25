@@ -6,7 +6,7 @@ import org.json.*;
 
 final class Store {
     static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences("house",Context.MODE_PRIVATE);
+        return Profiles.current(c);
     }
 
     static JSONObject read(Context c) {

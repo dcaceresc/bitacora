@@ -13,10 +13,12 @@ import java.util.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
-    private static final int INK = 0xff192e2a, GREEN = 0xff006956, MUTED = 0xff536860;
-    private static final int PALE = 0xffdceee5, WHITE = 0xffffffff;
+    Palette colors;
+    private Palette.Mode mode;
+    private boolean reopenSettings;
     private LinearLayout page;
     private LocalLink link;
+    private String hostedAccess;
     private boolean active, busy, polling;
     private long nextRender = Long.MAX_VALUE;
     private final Runnable autoSync = new Runnable() {
@@ -27,15 +29,18 @@ public final class MainActivity extends Activity {
             handler.postDelayed(this,8000);
         }
     };
+    private boolean openJoin;
+    private LinearLayout memberList;
+    private TextView availability;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable stopHosting = () -> {
+        if (link != null) link.close();
+        link = null;
+        hostedAccess=null;
+    };
     private String status = "";
     private final SimpleDateFormat date = new SimpleDateFormat("EEE d MMM · HH:mm", new Locale("es","CL"));
 
-    Palette colors=new Palette(Palette.Mode.SYSTEM,false);
-    private int tab;
-    private java.time.LocalDate selected=java.time.LocalDate.now();
-    private final Agenda agenda=new Agenda(this);
-    void go(int page) { tab=page; render(); }
     int dp(int n) { return Math.round(getResources().getDisplayMetrics().density * n); }
 
     GradientDrawable bg(int color) {
@@ -89,26 +94,367 @@ public final class MainActivity extends Activity {
         return e;
     }
 
-    private void message(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
+    private Navigation navigation;
+    private LinearLayout bar;
+    private ScrollView scroll;
+    private boolean switching;
+    private boolean signedIn() { return !Profiles.active(this).isEmpty(); }
+
+    // Switch only after pending writes finish. No active home is exposed on the login screen.
+    private void change(Runnable select, boolean requestDrive) {
+        if (switching) return;
+        switching=true;
+        handler.removeCallbacks(autoSync);
+        stopHosting.run();
+        screens.clear();
+        memberList=null;
+        availability=null;
+        tab=0;
+        selected=java.time.LocalDate.now();
+        render();
+        SyncJob.worker.execute(() -> {
+            synchronized (Store.class) {
+                Reminder.stop(this);
+                select.run();
+                Reminder.refresh(this);
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                status="";
+
+                busy=polling=switching=false;
+                navigation=new Navigation(this);
+                navigation.header(bar);
+                scroll.scrollTo(0,0);
+                render();
+                if (active) startHome();
+                if (openJoin) { openJoin=false; join(); }
+            });
+        });
+    }
+
+    void profile(String email,String name,android.net.Uri photo) {
+        if (isDestroyed()) return;
+        if (email==null) change(() -> Profiles.select(this,""),false);
+        else change(() -> Profiles.google(this,email,name,photo==null?null:photo.toString()),true);
+    }
+
+    void logout() {
+        profile(null,null,null);
+    }
+
+    void localAccounts() {
+        Map<String,String> locals=Profiles.locals(this);
+        List<String> choices=new ArrayList<>(locals.keySet());
+        choices.add("+  Crear perfil local");
+        choices("Cuentas sin conexión",choices,i -> {
+            if (i<locals.size()) {
+                String id=locals.get(choices.get(i));
+                change(() -> Profiles.select(this,id),false);
+                return;
+            }
+            LinearLayout body=column();
+            label(body,"Este perfil y sus hogares se guardan solo en este teléfono.",15,colors.muted);
+            EditText name=input(body,"Tu nombre",32);
+            form("Crear perfil local",body,"Continuar",() -> {
+                String user=value(name);
+                if (locals.containsKey(user)) throw new IllegalArgumentException("Ya existe ese perfil.");
+                change(() -> Profiles.local(this,user),false);
+            });
+        });
+    }
+
+    void home() { go(0); }
+
+    void chooseHome() {
+        LinearLayout body=column();
+        Map<String,String> homes=Profiles.homes(this);
+        homes.forEach((id,name) -> {
+            SharedPreferences prefs=Profiles.home(this,id);
+            boolean current=id.equals(Profiles.active(this));
+            boolean guest=!prefs.getString("code","").isEmpty();
+            boolean loaded=prefs.contains("data");
+            boolean remote=!loaded && prefs.contains("backupId");
+            LinearLayout card=add(body,column(),10);
+            card.setBackground(bg(colors.surface));
+            label(card,name,20,colors.text);
+            String role=loaded?(guest?"Integrante":"Dueño"):(remote?"Respaldo en Drive":"Sin configurar");
+            label(card,role+(current?" · Actual":""),14,colors.muted);
+            button(card,current?"Ir al inicio":"Abrir hogar",false,() -> {
+                if (current) home();
+                else change(() -> Profiles.select(this,id),false);
+            });
+        });
+        if (Store.read(this)!=null)
+            button(body,"+  Crear o unirme a otro hogar",true,() -> change(() -> Profiles.newHome(this),false));
+        showScreen("Cambiar hogar",body);
+    }
+
+    private void exactAlarmSettings() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            message("En Ajustes de Android, busca Alarmas y recordatorios y activa Bitácora.");
+        }
+    }
+
+    void settings() {
+        LinearLayout body=column();
+        label(body,"Apariencia",19,colors.text);
+        RadioGroup options=add(body,new RadioGroup(this),6);
+        for (String title:new String[]{"Usar tema del sistema","Claro","Oscuro"}) radio(options,title);
+        options.check(options.getChildAt(mode.ordinal()).getId());
+        options.setOnCheckedChangeListener((group,id) -> {
+            if (id==View.NO_ID) return;
+            Palette.Mode next=Palette.Mode.values()[group.indexOfChild(group.findViewById(id))];
+            if (next==mode) return;
+            getSharedPreferences("appearance",MODE_PRIVATE).edit().putString("mode",next.name()).apply();
+            reopenSettings=true;
+            recreate();
+        });
+        label(body,"Cuenta y avisos",19,colors.text).setPadding(0,dp(14),0,0);
+        label(body,"Avisos con vibración 5 minutos antes y al vencer cada tarea pendiente.",15,colors.muted);
+        Reminder.enabled(this);
+        button(body,"Sonido y vibración",false,() -> startActivity(
+                new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())
+                        .putExtra(Settings.EXTRA_CHANNEL_ID,Reminder.CHANNEL)));
+        if (Build.VERSION.SDK_INT >= 31)
+            button(body,"Alarmas y recordatorios",false,this::exactAlarmSettings);
+        label(body,"Perfil local · Los datos quedan en este teléfono.",15,colors.muted);
+        button(body,"Notificaciones",false,() -> startActivity(
+                new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+        if (Store.read(this)!=null) {
+            if (code().isEmpty()) button(body,"Reconectar hogar",false,() -> { home(); host(); });
+            else if (SyncJob.wifiCode(code())) button(body,"Sincronizar ahora",false,() -> { home(); sync(code()); });
+        }
+        showScreen("Configuración",body);
+    }
+
+    private final Deque<LinearLayout> screens=new ArrayDeque<>();
+    private LinearLayout bottom;
+    private int tab;
+    private java.time.LocalDate selected=java.time.LocalDate.now();
+    private Agenda agenda;
+
+    private void hideKeyboard() {
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(scroll.getWindowToken(),0);
+    }
+
+    void go(int destination) {
+        hideKeyboard();
+        screens.clear();
+        tab=destination;
+        render();
+        scroll.scrollTo(0,0);
+    }
+
+    private void back() {
+        if (!screens.isEmpty()) {
+            hideKeyboard();
+            screens.pop();
+            render();
+            scroll.scrollTo(0,0);
+        } else if (tab!=0) home();
+        else finishAfterTransition();
+    }
+
+    @Override public void onBackPressed() { back(); }
+
+    private boolean menuOpen() {
+        return !screens.isEmpty() && Boolean.TRUE.equals(screens.peek().getTag());
+    }
+
+    void toggleMenu() {
+        if (menuOpen()) back();
+        else navigation.open();
+    }
+
+    void showScreen(String title,LinearLayout body) {
+        hideKeyboard();
+        LinearLayout screen=column();
+        if (menuOpen()) screens.pop();
+        screen.setTag(title.isEmpty());
+        if (!title.isEmpty()) label(screen,title,27,colors.text);
+        body.setPadding(0,dp(8),0,dp(12));
+        screen.addView(body,-1,-2);
+        screens.push(screen);
+        render();
+        scroll.scrollTo(0,0);
+    }
+
+    void confirm(String title,String text,String ok,Runnable action) {
+        LinearLayout body=column();
+        label(body,text,16,colors.muted);
+        button(body,ok,true,() -> { go(tab); action.run(); });
+        showScreen(title,body);
+    }
+
+    private void choices(String title,List<String> names,java.util.function.IntConsumer action) {
+        LinearLayout body=column();
+        for (int i=0;i<names.size();i++) {
+            int index=i;
+            button(body,names.get(i),false,() -> action.accept(index));
+        }
+        showScreen(title,body);
+    }
+
+    private JSONObject ownerHome() throws JSONException {
+        synchronized (Store.class) {
+            JSONObject home=Store.read(this);
+            if (home==null || !code().isEmpty()) throw new SecurityException();
+            if (!home.has("homeId") || !home.has("access")) {
+                HomeAccess.ensure(home);
+                Store.save(this,home);
+            }
+            return home;
+        }
+    }
+
+    void household() {
+        JSONObject h=Store.read(this);
+        if (h==null) { home(); return; }
+        LinearLayout body=column();
+        label(body,h.optString("name"),23,colors.text);
+        if (code().isEmpty()) {
+            memberList=add(body,new LinearLayout(this),4);
+            memberList.setOrientation(LinearLayout.VERTICAL);
+            updateMembers(h);
+        } else label(body,"Eres integrante de este hogar.",16,colors.muted);
+        button(body,"Invitar / Unirse",true,this::invitations);
+        showScreen("Mi hogar",body);
+    }
+
+    private void updateMembers(JSONObject h) {
+        if (memberList==null || h==null || !code().isEmpty()) return;
+        memberList.removeAllViews();
+        JSONObject members=h.optJSONObject("members");
+        label(memberList,members.optString(House.OWNER)+" · Dueño",17,colors.accent);
+        members.keys().forEachRemaining(key -> {
+            if (House.OWNER.equals(key)) return;
+            String name=members.optString(key);
+            button(memberList,"Quitar a "+name,false,() -> confirm("Quitar integrante",
+                    name+" perderá el acceso. Sus tareas pasarán a ti y cambiará el código del hogar.",
+                    "Quitar integrante",() -> removeMember(key)));
+        });
+    }
+
+    private void removeMember(String key) {
+        try {
+            synchronized (Store.class) {
+                JSONObject h=ownerHome();
+                HomeAccess.remove(h,code(),key);
+                Store.save(this,h);
+            }
+            host();
+            household();
+            message("Integrante eliminado. El código de acceso cambió.");
+        } catch (JSONException | SecurityException e) { message("No se pudo quitar al integrante."); }
+    }
+
+    void invitations() {
+        JSONObject h=Store.read(this);
+        if (h==null) {
+            join();
+            return;
+        }
+        LinearLayout body=column();
+        label(body,h.optString("name"),23,colors.text);
+        if (code().isEmpty()) {
+            try { h=ownerHome(); }
+            catch (JSONException e) { message("No se pudo preparar el hogar."); return; }
+            if (link==null) host();
+            label(body,"ID del hogar",15,colors.muted);
+            label(body,HomeAccess.display(h.optString("homeId")),24,colors.accent).setTextIsSelectable(true);
+            label(body,"Código de acceso",15,colors.muted);
+            label(body,HomeAccess.display(h.optString("access")),20,colors.text).setTextIsSelectable(true);
+            label(body,"Comparte ambos datos en privado. Mantén Bitácora abierta y los dos teléfonos en la misma red.",15,colors.muted);
+            availability=label(body,status,14,colors.muted);
+            button(body,"Ver integrantes",false,this::household);
+        } else label(body,"Solo el dueño puede dar acceso al hogar.",16,colors.muted);
+        button(body,"Unirme a otro hogar",true,() -> {
+            if (switching || busy) return;
+            openJoin=true;
+            change(() -> Profiles.newHome(this),false);
+        });
+        showScreen("Invitar / Unirse",body);
+    }
+
+    void message(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     private String code() { return Store.prefs(this).getString("code",""); }
 
     @Override protected void onCreate(Bundle state) {
+        mode=Palette.Mode.valueOf(getSharedPreferences("appearance",MODE_PRIVATE).getString("mode","SYSTEM"));
+        int nightMask=getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        colors=new Palette(mode,nightMask==android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        if (colors.dark) setTheme(android.R.style.Theme_Material_NoActionBar);
         super.onCreate(state);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        page = column();
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(colors.canvas));
+        View decor=getWindow().getDecorView();
+        int icons=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int flags=decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(colors.dark ? flags & ~icons : flags | icons);
+        getWindow().setStatusBarColor(colors.canvas);
+        getWindow().setNavigationBarColor(colors.surface);
+        navigation=new Navigation(this);
+        LinearLayout root=new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setFitsSystemWindows(true);
+        root.setBackgroundColor(colors.canvas);
+        if (Build.VERSION.SDK_INT>=29) root.setForceDarkAllowed(false);
+        bar=new LinearLayout(this);
+        navigation.header(bar);
+        root.addView(bar,-1,-2);
+        scroll=new ScrollView(this);
+        page=column();
         scroll.addView(page);
-        setContentView(scroll);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        bottom=new LinearLayout(this);
+        root.addView(bottom,-1,-2);
+        agenda=new Agenda(this);
+        if (state!=null) {
+            tab=state.getInt("tab",0);
+            selected=java.time.LocalDate.ofEpochDay(state.getLong("day",selected.toEpochDay()));
+        }
+        setContentView(root);
+        if (state!=null && state.getBoolean("settings") && signedIn()) settings();
+        if (Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("settings",reopenSettings);
+        state.putInt("tab",tab);
+        state.putLong("day",selected.toEpochDay());
+        super.onSaveInstanceState(state);
     }
 
     @Override protected void onStart() {
         super.onStart();
+        handler.removeCallbacks(stopHosting);
         active = true;
+        if (!switching) startHome();
+    }
+
+    private void startHome() {
+        handler.removeCallbacks(autoSync);
+        if (!signedIn()) {
+            render();
+            return;
+        }
         handler.postDelayed(autoSync,8000);
         render();
         if (Store.read(this) != null) {
-            if (code().isEmpty()) host();
-            else sync(code());
+            if (code().isEmpty()) {
+                if (link == null) host();
+            } else if (SyncJob.wifiCode(code())) {
+                SyncJob.schedule(this);
+                sync(code());
+            }
         }
     }
 
@@ -121,30 +467,61 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         active = false;
         handler.removeCallbacks(autoSync);
-        if (link != null) link.close();
-        link = null;
+        stopHosting.run();
         super.onStop();
     }
 
+    @Override protected void onDestroy() {
+        handler.removeCallbacks(stopHosting);
+        screens.clear();
+        memberList=null;
+        availability=null;
+        tab=0;
+        selected=java.time.LocalDate.now();
+        stopHosting.run();
+        super.onDestroy();
+    }
+
+    private boolean refreshHostedAccess() {
+        JSONObject h=Store.read(this);
+        if (h==null || Objects.equals(hostedAccess,h.optString("access"))) return false;
+        if (availability!=null && availability.isAttachedToWindow()) home();
+        updateMembers(h);
+        host();
+        message("Un integrante salió del hogar. El código de acceso cambió.");
+        return true;
+    }
+
     private void host() {
-        try { ownerHome(); } catch (JSONException e) { message("Revisa el hogar."); return; }
+        if (!active || !code().isEmpty() || Store.read(this)==null) return;
+        try { hostedAccess=ownerHome().getString("access"); }
+        catch (JSONException e) { message("No se pudo preparar el hogar."); return; }
         if (link != null) link.close();
         LocalLink current = new LocalLink();
         link = current;
         status = "Conectando a la red local…";
+        if (availability!=null) availability.setText(status);
         render();
         new Thread(() -> {
             try {
                 current.serve(getApplicationContext(), () -> runOnUiThread(() -> {
                     if (link != current) return;
-                    status = "Casa disponible en Wi-Fi · Mantén Bitácora abierta para sincronizar.";
+                    if (refreshHostedAccess()) {
+                        return;
+                    }
+                    status = "Hogar disponible en la red local.";
+                    if (availability!=null) availability.setText(status);
+                    updateMembers(Store.read(this));
                     render();
                 }));
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (link != current) return;
-                    status = "Casa sin conexión. Revisa la red Wi-Fi y vuelve a intentar.";
+                    status = e instanceof java.net.NoRouteToHostException
+                            ? Invitation.error(e) : "No se pudo abrir la casa en la red (" +
+                            e.getClass().getSimpleName() + "). Pulsa Reconectar hogar.";
                     link = null;
+                    if (availability!=null) availability.setText(status);
                     render();
                 });
             }
@@ -173,7 +550,8 @@ public final class MainActivity extends Activity {
                     else busy = false;
                     if (automatic && (busy || (!changed && status.startsWith("Actualización automática")))) return;
                     if (Store.prefs(this).getBoolean("removed",false)) {
-                        render();
+                        screens.clear();
+                        home();
                         return;
                     }
                     status = "Actualización automática · "+date.format(new Date());
@@ -211,18 +589,18 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private interface Action { void run() throws JSONException; }
+    interface Action { void run() throws JSONException; }
 
-    private void form(String title, LinearLayout body, String ok, Action action) {
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(body)
-                .setNegativeButton("Cancelar",null).setPositiveButton(ok,null).show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+    void form(String title, LinearLayout body, String ok, Action action) {
+        button(body,ok,true,() -> {
+            LinearLayout current=screens.peek();
             try {
                 synchronized (Store.class) { action.run(); }
-                dialog.dismiss();
+                if (screens.peek()==current) go(tab);
             } catch (IllegalArgumentException e) { message(e.getMessage()); }
             catch (JSONException e) { message("No se pudo guardar el cambio."); }
         });
+        showScreen(title,body);
     }
 
     private String value(EditText field) {
@@ -235,69 +613,57 @@ public final class MainActivity extends Activity {
         LinearLayout body = column();
         EditText home = input(body,"Nombre de la casa",40);
         EditText name = input(body,"Tu nombre",32);
+        name.setText(Profiles.name(this));
         form("Crear casa",body,"Crear",() -> {
-            Store.save(this,House.create(value(home),value(name)));
+            JSONObject created=House.create(value(home),value(name));
+            Store.prefs(this).edit().remove("removed").apply();
+            Store.save(this,created);
             host();
             askNotifications();
         });
     }
 
-    private JSONObject ownerHome() throws JSONException {
-        synchronized (Store.class) {
-            JSONObject home=Store.read(this);
-            if (home==null || !code().isEmpty()) throw new SecurityException();
-            if (!home.has("homeId") || !home.has("access")) {
-                HomeAccess.ensure(home);
-                Store.save(this,home);
-            }
-            return home;
-        }
-    }
-
     private void join() {
         LinearLayout body=column();
-        label(body,"Pide ambos datos al dueño. Deben estar en la misma red con Bitácora abierta.",16,MUTED);
+        label(body,"Pide ambos datos al dueño. Deben estar en la misma red con Bitácora abierta.",16,colors.muted);
         EditText homeId=input(body,"ID del hogar",20);
         EditText secret=input(body,"Código de acceso",36);
         homeId.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         secret.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText person=input(body,"Tu nombre",32);
+        TextView feedback=label(body,"",15,colors.muted);
         Map<String,String> attempts=new HashMap<>();
-        form("Unirme a un hogar",body,"Unirme",() -> {
+        button(body,"Unirme",true,() -> {
+            if (busy || switching || Store.read(this)!=null) return;
             String id,access;
             try {
                 id=HomeAccess.normalize(value(homeId),8);
                 access=HomeAccess.normalize(value(secret),16);
             } catch (IllegalArgumentException e) { message(e.getMessage()); return; }
             String member=attempts.computeIfAbsent(id,k -> UUID.randomUUID().toString());
-            String name=value(person);
+            String name=Profiles.name(this);
             busy=true;
+            hideKeyboard();
+            feedback.setText("Buscando hogar…");
             SyncJob.worker.execute(() -> {
                 try {
                     SyncJob.join(getApplicationContext(),id,access,name,member);
                     runOnUiThread(() -> {
                         busy=false;
-                        if (isDestroyed()) return;
+                        if (switching || isDestroyed()) return;
                         status="Hogar conectado";
-                        render();
+                        home();
                         askNotifications();
                     });
                 } catch (Exception e) {
                     runOnUiThread(() -> {
                         busy=false;
-                        message(Invitation.error(e));
+                        feedback.setText(Invitation.error(e));
                         render();
                     });
                 }
             });
         });
-    }
-
-    void confirm(String title,String text,String ok,Runnable action) {
-        LinearLayout body=column();
-        label(body,text,16,colors.muted);
-        button(body,ok,true,() -> { go(tab); action.run(); });
-        new AlertDialog.Builder(this).setTitle(title).setView(body).show();
+        showScreen("Unirme a un hogar",body);
     }
 
     void reassign(JSONObject task) {
@@ -457,7 +823,6 @@ public final class MainActivity extends Activity {
                 selected=localTime.toLocalDate();
                 tab=2;
             }
-            render();
             if (SyncJob.wifiCode(code()) && !polling) connect(code(),true);
         });
     }
@@ -515,46 +880,49 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private void render() {
+    void render() {
+        if (!screens.isEmpty() && !switching && page.getChildCount()==1 && page.getChildAt(0)==screens.peek()) return;
+        nextRender = Long.MAX_VALUE;
         page.removeAllViews();
-        label(page,"BITÁCORA",13,GREEN).setLetterSpacing(0.18f);
-        JSONObject h = Store.read(this);
-        if (h == null) {
-            label(page,"Tu casa, en equipo",32,INK);
-            label(page,"Reparte las tareas y recibe un aviso cuando sea hora de hacerlas.",18,MUTED);
-            if (!busy) {
-                button(page,"Crear una casa",true,this::create);
-                button(page,"Unirme a un hogar",false,this::join);
-            }
-            label(page,status,15,MUTED);
+        boolean showMenu=!switching && signedIn();
+        bar.setVisibility(showMenu ? View.VISIBLE : View.GONE);
+        navigation.menuState(menuOpen());
+        bottom.setVisibility(View.GONE);
+        if (!screens.isEmpty() && !switching) {
+            page.setPadding(0,0,0,0);
+            page.addView(screens.peek(),-1,-2);
+            if (showMenu && Store.read(this)!=null) navigation.tabs(bottom,-1);
             return;
         }
-        boolean owner = code().isEmpty();
-        JSONObject members = h.optJSONObject("members");
-        label(page,h.optString("name"),32,INK);
-        label(page,members.optString(House.OWNER)+(owner ? " · Dueño" : " · Integrante"),16,MUTED);
-        label(page,status,14,MUTED);
-        if (!Reminder.enabled(this)) {
-            button(page,"Activar notificaciones",false,() -> startActivity(
-                    new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+        page.setPadding(dp(20),dp(12),dp(20),dp(24));
+        if (switching) {
+            label(page,"Preparando tu perfil…",18,colors.muted);
+            return;
         }
-        if (owner) {
-            button(page,"Reconectar Wi-Fi",false,this::host);
-        } else if (!busy) {
-            button(page,"Sincronizar ahora",true,() -> sync(code()));
+        if (!signedIn()) {
+            navigation.welcome(page);
+            return;
         }
-
-        if (owner) {
-            label(page,"ID del hogar · "+HomeAccess.display(h.optString("homeId")),16,GREEN);
-            label(page,"Código de acceso · "+HomeAccess.display(h.optString("access")),16,GREEN);
+        JSONObject h = Store.read(this);
+        if (h == null) {
+            label(page,"Hola, "+Profiles.name(this),30,colors.text);
+            if (Store.prefs(this).getBoolean("removed",false))
+                label(page,"El dueño quitó tu acceso al hogar.",17,colors.warning);
+            label(page,"Crea tu hogar o únete con un ID y un código de acceso.",17,colors.muted);
+            if (!busy) {
+                button(page,"Crear hogar",true,this::create);
+                button(page,"Unirme a un hogar",false,this::join);
+            }
+            label(page,status,15,colors.muted);
+            return;
         }
-
-        LinearLayout tabs=add(page,new LinearLayout(this),8);
-        for (String title:new String[]{"Home","Tareas","Calendario"}) {
-            int index=tabs.getChildCount();
-            button(tabs,title,tab==index,() -> go(index)).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        }
-        nextRender=agenda.show(page,h,tab,selected,owner,status,busy);
+        navigation.tabs(bottom,tab);
+        String info=status;
+        if (!Reminder.enabled(this)) button(page,"Activar notificaciones",false,() -> startActivity(
+                new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+        else if (!Reminder.exact(this))
+            button(page,"Permitir avisos puntuales",false,this::exactAlarmSettings);
+        nextRender=agenda.show(page,h,tab,selected,code().isEmpty(),info,busy);
     }
 }
