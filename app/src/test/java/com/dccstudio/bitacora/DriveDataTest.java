@@ -69,4 +69,13 @@ public class DriveDataTest {
         assertEquals(1,guest.getJSONArray("tasks").length());
         assertEquals("Ana",guest.getJSONObject("members").getString(House.OWNER));
     }
+
+    @Test public void driveDepartureRequiresTheMembersChannel() throws Exception {
+        JSONObject leave=DriveData.document(channel,DriveData.REPLIES).put("leave",true);
+        assertThrows(JSONException.class,()->DriveData.receive(house,member,UUID.randomUUID().toString(),leave));
+        assertTrue(house.getJSONObject("members").has(member));
+        DriveData.receive(house,member,channel,leave);
+        assertFalse(house.getJSONObject("members").has(member));
+        assertTrue(house.getJSONObject("members").has(House.OWNER));
+    }
 }

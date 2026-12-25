@@ -74,6 +74,18 @@ final class DriveApi {
         return files;
     }
 
+    // Restrict deletion to Bitácora backups listed in this account's private app data.
+    void deleteBackup(String id) throws Exception {
+        JSONArray own=backups();
+        for (int i=0;i<own.length();i++) {
+            if (id.equals(own.getJSONObject(i).getString("id"))) {
+                request("DELETE",path(id),null,null);
+                return;
+            }
+        }
+        // Already absent, e.g. the previous deletion succeeded but its response was lost.
+    }
+
     JSONObject get(String id) throws Exception {
         return request("GET",path(id)+"?alt=media",null,null);
     }

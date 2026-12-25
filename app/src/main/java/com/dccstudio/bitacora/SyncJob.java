@@ -91,7 +91,7 @@ public final class SyncJob extends JobService {
 
     @Override public boolean onStartJob(JobParameters params) {
         String code = Store.prefs(this).getString("code","");
-        if (!wifiCode(code) && !DriveSync.enabled(this)) return false;
+        if (!wifiCode(code) && !DriveSync.enabled(this) && !Departures.pending(this)) return false;
         pending = worker.submit(() -> {
             try {
                 if (wifiCode(code) && code.equals(Store.prefs(this).getString("code",""))) pull(this,code);
@@ -99,6 +99,7 @@ public final class SyncJob extends JobService {
             try {
                 if (DriveSync.enabled(this)) new DriveSync(this).sync(false);
             } catch (Exception unavailable) { /* Foreground sync reports authorization errors. */ }
+            Departures.send(this);
             if (!Thread.currentThread().isInterrupted()) jobFinished(params,false);
         });
         return true;

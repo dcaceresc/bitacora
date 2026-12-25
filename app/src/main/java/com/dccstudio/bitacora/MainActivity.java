@@ -107,6 +107,12 @@ public final class MainActivity extends Activity {
 
     // Switch only after pending writes finish. No active home is exposed on the login screen.
     private void change(Runnable select, boolean requestDrive) {
+        change(select,requestDrive,null);
+    }
+
+    private interface BeforeChange { void run() throws Exception; }
+
+    private void change(Runnable select,boolean requestDrive,BeforeChange prepare) {
         if (switching) return;
         switching=true;
         handler.removeCallbacks(autoSync);
@@ -118,13 +124,23 @@ public final class MainActivity extends Activity {
         selected=java.time.LocalDate.now();
         render();
         SyncJob.worker.execute(() -> {
-            synchronized (Store.class) {
-                Reminder.stop(this);
-                select.run();
-                Reminder.refresh(this);
+            String failure;
+            try {
+                if (prepare!=null) prepare.run();
+                synchronized (Store.class) {
+                    Reminder.stop(this);
+                    select.run();
+                    Reminder.refresh(this);
+                }
+                failure=null;
+            } catch (Exception e) {
+                if (prepare==null) throw new IllegalStateException(e);
+                failure="No se pudo quitar el hogar. Revisa la conexión y los permisos de Drive.";
             }
+            final String error=failure;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
+                if (error!=null) message(error);
                 status="";
 
                 busy=polling=switching=false;
@@ -136,6 +152,10 @@ public final class MainActivity extends Activity {
                 if (requestDrive) drive.authorize();
                 else if (active) startHome();
                 if (openJoin) { openJoin=false; join(); }
+                if (prepare!=null && error==null) {
+                    message("Hogar retirado de tu perfil.");
+                    if (Departures.pending(this)) SyncJob.worker.execute(() -> Departures.send(getApplicationContext()));
+                }
             });
         });
     }
@@ -192,12 +212,45 @@ public final class MainActivity extends Activity {
                 if (current) home();
                 else change(() -> Profiles.select(this,id),false);
             });
+            // A remote-only backup must be opened first to determine the user's role.
+            if (remote || (!loaded && current && homes.size()==1)) return;
+            String action=guest?"Desvincularme":loaded?"Eliminar hogar":"Quitar de la lista";
+            Button remove=button(card,action,false,() -> confirmRemoval(id,name,guest,loaded,action));
+            remove.setTextColor(colors.warning);
         });
         if (Store.read(this)!=null)
             button(body,"+  Crear o unirme a otro hogar",true,() -> change(() -> Profiles.newHome(this),false));
         if (DriveSync.enabled(this))
             button(body,"Buscar hogares en Drive",false,() -> { go(tab); drive.discover(); });
         showScreen("Cambiar hogar",body);
+    }
+
+    private void confirmRemoval(String id,String name,boolean guest,boolean loaded,String action) {
+        SharedPreferences target=Profiles.home(this,id);
+        String code=target.getString("code","");
+        boolean isGuest=!code.isEmpty();
+        if (guest!=isGuest || loaded!=target.contains("data")) {
+            message("El hogar cambió. Abre Cambiar hogar otra vez.");
+            return;
+        }
+        String detail=!loaded?"Se quitará esta entrada vacía.":
+                guest?"Saldrás de este hogar y perderás las tareas sin sincronizar. Al recibir el aviso, el dueño se hará cargo de tus tareas. Los demás integrantes conservarán su acceso.":
+                "Se eliminarán este hogar, sus tareas y sus invitaciones. Los integrantes dejarán de sincronizar. Las copias que ya tengan en sus teléfonos no se borrarán a distancia.";
+        if (target.contains("google_email") && loaded)
+            detail+=" También se eliminará el respaldo de este hogar en tu Drive, si existe.";
+        LinearLayout body=column();
+        label(body,name,23,colors.text);
+        label(body,detail+" Esta acción no se puede deshacer.",16,colors.muted);
+        Button remove=button(body,action,false,() -> change(() -> Profiles.forget(this,id),false,() -> {
+            SharedPreferences latest=Profiles.home(this,id);
+            if (!code.equals(latest.getString("code","")) || loaded!=latest.contains("data")
+                    || (!loaded && latest.contains("backupId"))) throw new SecurityException();
+            if (latest.contains("backupId")) new DriveSync(this).deleteBackup(latest);
+            if (guest) Departures.enqueue(this,id,latest);
+        }));
+        remove.setTextColor(colors.warning);
+        button(body,"Cancelar",false,this::back);
+        showScreen(guest?"Salir del hogar":"Confirmar eliminación",body);
     }
 
     private void exactAlarmSettings() {

@@ -77,6 +77,9 @@ final class LocalLink implements Closeable {
                             response=new JSONObject().put("otherHome",true);
                         } else if (!house.getJSONObject("members").has(member)) {
                             response=new JSONObject().put("removed",true).put("homeId",id);
+                        } else if (request.optBoolean("leave")) {
+                            HomeAccess.leave(house,member);
+                            response=new JSONObject().put("removed",true).put("homeId",id);
                         } else {
                             response=House.sync(house,member,request.getJSONArray("done"),request.optJSONArray("creates"));
                         }

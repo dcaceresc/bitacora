@@ -118,6 +118,20 @@ final class Profiles {
         return slot(c,id);
     }
 
+    static void forget(Context c,String id) {
+        SharedPreferences removed=home(c,id);
+        if (id.equals(active(c))) {
+            Map<String,String> remaining=homes(c);
+            remaining.remove(id);
+            if (remaining.isEmpty()) newHome(c);
+            else select(c,remaining.keySet().iterator().next());
+        }
+        Set<String> all=ids(c);
+        all.remove(id);
+        directory(c).edit().putStringSet("homes",all).apply();
+        removed.edit().clear().apply();
+    }
+
     static void newHome(Context c) {
         String id=add(c);
         copyIdentity(c,id);

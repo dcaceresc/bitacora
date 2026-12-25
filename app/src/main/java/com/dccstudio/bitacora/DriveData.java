@@ -30,7 +30,10 @@ final class DriveData {
 
     static void receive(JSONObject home, String member, String channel, JSONObject reply) throws JSONException {
         if (!channel.equals(check(reply,REPLIES))) throw new JSONException("Respuesta ajena");
-        House.sync(home,member,reply.getJSONArray("done"),reply.optJSONArray("creates"));
+        if (reply.optBoolean("leave")) {
+            HomeAccess.ensure(home);
+            HomeAccess.leave(home,member);
+        } else House.sync(home,member,reply.getJSONArray("done"),reply.optJSONArray("creates"));
     }
 
     static void validate(JSONObject home, boolean guest) throws JSONException {

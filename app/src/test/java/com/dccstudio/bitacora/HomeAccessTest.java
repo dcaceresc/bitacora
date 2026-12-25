@@ -77,4 +77,19 @@ public class HomeAccessTest {
         assertEquals(1,HomeAccess.join(home,id,access,"Ana",ana).getJSONArray("tasks").length());
         assertEquals(3,home.getJSONObject("members").length());
     }
+
+    @Test public void leavingOnlyRemovesTheCurrentGuest() throws Exception {
+        JSONObject guest=HomeAccess.join(home,id,access,"Ana",ana);
+        assertEquals("Sol",House.recipients(guest).getString("host"));
+        HomeAccess.join(home,id,access,"Leo",leo);
+        House.assign(home,ana,"Riego",System.currentTimeMillis()+3600000);
+        assertThrows(SecurityException.class,()->HomeAccess.leave(home,House.OWNER));
+        HomeAccess.leave(home,ana);
+        assertFalse(home.getJSONObject("members").has(ana));
+        assertTrue(home.getJSONObject("members").has(leo));
+        assertEquals("Sol",home.getJSONObject("members").getString(House.OWNER));
+        assertEquals(House.OWNER,home.getJSONArray("tasks").getJSONObject(0).getString("key"));
+        assertNotEquals(access,home.getString("access"));
+        assertThrows(SecurityException.class,()->House.sync(home,ana,new JSONArray()));
+    }
 }

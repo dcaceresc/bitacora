@@ -13,11 +13,19 @@ El botón ☰ permanece en la esquina superior derecha de las pantallas del hoga
 - **Mi hogar** muestra el hogar activo. El dueño puede consultar y quitar integrantes.
 - **Cuentas sin conexión** permite crear o elegir un perfil local.
 - **Invitar / Unirse** muestra al dueño los datos de acceso y permite entrar en otro hogar.
-- **Cambiar hogar** permite abrir o crear hogares y buscar respaldos en Drive.
+- **Cambiar hogar** permite abrir, crear o eliminar un hogar propio, salir de uno compartido y buscar respaldos en Drive.
 - **Configuración** reúne las opciones de apariencia, notificaciones, respaldo y conexión. En **Apariencia** puedes seguir el tema del sistema (opción inicial) o elegir **Claro** u **Oscuro**. La elección se guarda en el dispositivo.
 - **Cerrar sesión** vuelve al inicio y conserva los datos de cada perfil.
 
 Solo el hogar activo programa recordatorios y sincroniza. Espera a que Drive confirme el respaldo antes de cambiar de hogar si acabas de hacer cambios.
+
+## Eliminar un hogar o salir de él
+
+En **☰ → Cambiar hogar** revisa el nombre y tu rol. Si el hogar aparece como **Respaldo en Drive**, ábrelo primero para que la aplicación determine tu rol.
+
+- **Eliminar hogar** está disponible para el dueño. Tras confirmar, se eliminan los datos locales y el respaldo privado de ese hogar en su Drive. El hogar deja de sincronizar. La operación no borra a distancia los datos que otros teléfonos ya descargaron.
+- **Desvincularme** permite que un integrante salga. Se elimina su copia local y, si existe, su respaldo privado. El hogar de los demás sigue disponible. Al recibir el aviso, el dueño recibe las tareas del integrante y cambia el código de acceso. Si el dueño está desconectado, Android volverá a intentar entregar el aviso en segundo plano. Los cambios pendientes de sincronización pueden perderse.
+- Si existe un respaldo privado se necesita acceso a Drive. Ante un error de Drive se conserva el hogar en el teléfono. Al eliminar el último hogar se mantiene el perfil para crear o elegir otro.
 
 ## Navegación del hogar
 
@@ -104,6 +112,9 @@ La compilación se hace como máximo una vez por ejecución. Si un dispositivo f
 6. Reconecta el segundo teléfono. Abre Bitácora en ambos teléfonos y espera a que se sincronicen. La tarea de una sola vez debería desaparecer en ambos. Si es recurrente, comprueba que la próxima fecha sigue en **Tareas**.
 
 7. Desde el segundo teléfono crea una tarea para el dueño y otra para ti. Hazlo sin conexión y vuelve a conectarte. Comprueba que las dos aparecen una sola vez en el teléfono del dueño y que el segundo teléfono solo muestra la suya.
+8. Verifica que al asignar una tarea desde el segundo teléfono aparece el nombre del dueño. Selecciona **Cambiar hogar → Desvincularme**, cancela y comprueba que sigues en la casa. Confirma la salida y comprueba que el dueño recibe el aviso y conserva las tareas.
+9. Vuelve a unirte con el nuevo código. Comprueba que el integrante no puede quitar usuarios. Quita al integrante desde el dueño y verifica que tanto el QR como el código anterior dejan de funcionar y que sus tareas pendientes pasan al dueño.
+
 La detección automática usa DNS-SD en la red local. Si la dirección del dueño cambia, abre **Configuración → Reconectar hogar** en su teléfono. Las redes que bloquean el tráfico multicast, el aislamiento de clientes y algunas VPN pueden impedir la conexión.
 
 ## Límites de esta versión

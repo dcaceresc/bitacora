@@ -64,6 +64,12 @@ final class HomeAccess {
         return House.sync(house,member,new JSONArray());
     }
 
+    static void leave(JSONObject house,String member) throws JSONException {
+        // The authenticated member can leave only their own membership.
+        if (House.OWNER.equals(member)) throw new SecurityException();
+        remove(house,"",member);
+    }
+
     static void remove(JSONObject house,String session,String member) throws JSONException {
         JSONObject members=house.getJSONObject("members");
         if (!session.isEmpty() || !house.has("access") || House.OWNER.equals(member) || !members.has(member))

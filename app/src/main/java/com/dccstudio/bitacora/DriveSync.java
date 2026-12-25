@@ -32,6 +32,13 @@ final class DriveSync {
         if (prefs!=Store.prefs(context) || !enabled(context) || !email.equals(prefs.getString("driveAccount",""))) throw new SecurityException();
     }
 
+    void deleteBackup(SharedPreferences target) throws Exception {
+        check();
+        if (!email.equalsIgnoreCase(target.getString("google_email",""))) throw new SecurityException();
+        String id=target.getString("backupId","");
+        if (!id.isEmpty()) api.deleteBackup(id);
+    }
+
     private JSONObject links() throws JSONException {
         return new JSONObject(prefs.getString("driveLinks","{}"));
     }
