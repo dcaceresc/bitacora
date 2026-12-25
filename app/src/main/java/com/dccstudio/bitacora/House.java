@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.*;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 
@@ -133,10 +134,127 @@ final class House {
         return ids;
     }
 
+    // Member keys are bearer credentials. Only public references leave the owner's phone.
+    private static String reference(String member,String viewer) {
+        if (member.equals(viewer)) return OWNER; // "owner" in a guest view means the local user.
+        if (member.equals(OWNER)) return "host";
+        return UUID.nameUUIDFromBytes(("recipient:"+member).getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    static JSONObject recipients(JSONObject view) throws JSONException {
+        JSONObject choices=new JSONObject(view.getJSONObject("members").toString());
+        JSONObject directory=view.optJSONObject("directory");
+        if (directory!=null) {
+            Iterator<String> keys=directory.keys();
+            while (keys.hasNext()) {
+                String ref=keys.next();
+                choices.put(ref,directory.getString(ref));
+            }
+        }
+        return choices;
+    }
+
+    static void propose(JSONObject view,String ref,String title,long due,int days) throws JSONException {
+        if (!recipients(view).has(ref) || title.trim().isEmpty() || title.length()>140 ||
+                due<=System.currentTimeMillis() || days<0 || days>3650)
+            throw new IllegalArgumentException("Revisa la tarea, el responsable y la fecha.");
+        String request=UUID.randomUUID().toString();
+        int temporary=-1;
+        JSONArray tasks=view.getJSONArray("tasks");
+        for (int i=0;i<tasks.length();i++) temporary=Math.min(temporary,tasks.getJSONObject(i).getInt("id")-1);
+        JSONObject proposed=task(temporary,ref,title,due,days,ZoneId.systemDefault()).put("request",request);
+        enqueue(view,proposed);
+    }
+
+    static JSONArray proposals(JSONObject view) throws JSONException {
+        JSONArray result=new JSONArray();
+        for (String field:new String[]{"tasks","outgoing"}) {
+            JSONArray tasks=view.optJSONArray(field);
+            if (tasks==null) continue;
+            for (int i=0;i<tasks.length();i++) {
+                JSONObject t=tasks.getJSONObject(i);
+                if (t.getInt("id")<0) result.put(t);
+            }
+        }
+        return result;
+    }
+
+    // Keep offline creations until the owner acknowledges their UUID, including across retries.
+    static void keepPending(JSONObject local,JSONObject view) throws JSONException {
+        if (local==null) return;
+        JSONObject accepted=view.optJSONObject("accepted");
+        JSONArray pending=proposals(local);
+        for (int i=0;i<pending.length();i++) {
+            JSONObject proposal=pending.getJSONObject(i);
+            String request=proposal.getString("request");
+            if (accepted!=null && accepted.has(request)) {
+                if (proposal.getBoolean("done") && OWNER.equals(proposal.getString("key"))) {
+                    JSONArray tasks=view.getJSONArray("tasks");
+                    for (int j=0;j<tasks.length();j++) {
+                        JSONObject t=tasks.getJSONObject(j);
+                        if (request.equals(t.optString("request")))
+                            finish(t,proposal.getLong("due"),0,System.currentTimeMillis());
+                    }
+                }
+                continue;
+            }
+            enqueue(view,proposal);
+        }
+    }
+
+    private static void enqueue(JSONObject view,JSONObject proposal) throws JSONException {
+        String field=OWNER.equals(proposal.getString("key"))?"tasks":"outgoing";
+        if (!view.has(field)) view.put(field,new JSONArray());
+        view.getJSONArray(field).put(proposal);
+    }
+
     static JSONObject sync(JSONObject house,String key,JSONArray done) throws JSONException {
-        JSONObject members=house.getJSONObject("members");
+        return sync(house,key,done,null);
+    }
+
+    static JSONObject sync(JSONObject house,String key,JSONArray done,JSONArray creates) throws JSONException {
+        JSONObject members = house.getJSONObject("members");
         if (OWNER.equals(key) || !members.has(key)) throw new SecurityException();
-        JSONArray tasks=house.getJSONArray("tasks");
+        JSONObject directory=new JSONObject();
+        Map<String,String> targets=new HashMap<>();
+        Iterator<String> keys=members.keys();
+        while (keys.hasNext()) {
+            String member=keys.next();
+            String ref=reference(member,key);
+            targets.put(ref,member);
+            if (!member.equals(key)) directory.put(ref,members.getString(member));
+        }
+        JSONArray tasks = house.getJSONArray("tasks");
+        JSONObject accepted=new JSONObject();
+        for (int i=0;i<tasks.length();i++) {
+            JSONObject t=tasks.getJSONObject(i);
+            if (key.equals(t.optString("creator"))) accepted.put(t.getString("request"),t.getInt("id"));
+        }
+        if (creates!=null) for (int i=0;i<creates.length();i++) {
+            JSONObject proposal=creates.getJSONObject(i);
+            String request=proposal.getString("request");
+            if (!UUID.fromString(request).toString().equals(request)) throw new IllegalArgumentException();
+            JSONObject created;
+            if (accepted.has(request)) {
+                created=tasks.getJSONObject(accepted.getInt(request)-1);
+            } else {
+                String target=targets.get(proposal.getString("key"));
+                if (target==null) continue; // The recipient has left the home.
+                String title=proposal.getString("title").trim();
+                int days=proposal.optInt("days");
+                long start=proposal.getLong(days==0?"due":"start");
+                if (title.isEmpty() || title.length()>140 || days<0 || days>3650 || start<=0)
+                    throw new IllegalArgumentException("Tarea inválida.");
+                ZoneId zone=days==0 ? ZoneId.systemDefault() : ZoneId.of(proposal.getString("zone"));
+                created=task(tasks.length()+1,target,title,start,days,zone)
+                        .put("creator",key).put("request",request);
+                advance(created,System.currentTimeMillis());
+                tasks.put(created);
+                accepted.put(request,created.getInt("id"));
+            }
+            if (key.equals(created.getString("key")) && proposal.optBoolean("done"))
+                finish(created,proposal.getLong("due"),0,System.currentTimeMillis());
+        }
         for (int i = 0; i < done.length(); i++) {
             JSONObject occurrence = done.optJSONObject(i);
             int id = occurrence == null ? done.getInt(i) : occurrence.getInt("id");
@@ -145,11 +263,14 @@ final class House {
             accept(t,occurrence);
         }
         JSONObject view = view(house.getString("name"), members.getString(key));
+        view.put("directory",directory).put("accepted",accepted);
         if (house.has("homeId")) view.put("homeId",house.getString("homeId"));
         for (int i = 0; i < tasks.length(); i++) {
             JSONObject t = tasks.getJSONObject(i);
             if (key.equals(t.getString("key"))) {
                 JSONObject copy = new JSONObject(t.toString());
+                if (!key.equals(copy.optString("creator"))) copy.remove("request");
+                copy.remove("creator");
                 copy.put("key", OWNER);
                 view.getJSONArray("tasks").put(copy);
             }

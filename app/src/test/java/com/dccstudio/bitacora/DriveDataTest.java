@@ -23,6 +23,7 @@ public class DriveDataTest {
     @Test public void shareOnlyOneMembersTasks() throws Exception {
         assertFalse(tasks.toString().contains(member));
         assertFalse(tasks.toString().contains("Privada"));
+        assertEquals("Sol",House.recipients(tasks.getJSONObject("house")).getString("host"));
         assertFalse(tasks.getJSONObject("house").has("access"));
         assertEquals(1,tasks.getJSONObject("house").getJSONArray("tasks").length());
         replies.getJSONArray("done").put(1).put(2);

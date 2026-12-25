@@ -25,12 +25,12 @@ final class DriveData {
     }
 
     static JSONObject replies(String channel, JSONObject view) throws JSONException {
-        return document(channel,REPLIES).put("done",House.completed(view));
+        return document(channel,REPLIES).put("done",House.completed(view)).put("creates",House.proposals(view));
     }
 
     static void receive(JSONObject home, String member, String channel, JSONObject reply) throws JSONException {
         if (!channel.equals(check(reply,REPLIES))) throw new JSONException("Respuesta ajena");
-        House.sync(home,member,reply.getJSONArray("done"));
+        House.sync(home,member,reply.getJSONArray("done"),reply.optJSONArray("creates"));
     }
 
     static void validate(JSONObject home, boolean guest) throws JSONException {
@@ -82,6 +82,7 @@ final class DriveData {
                     House.finish(current,t.getLong("due"),t.optInt("revision"),now);
             }
         }
+        House.keepPending(local,view);
         JSONArray done = replies.getJSONArray("done");
         for (int i=0;i<done.length();i++) {
             JSONObject entry = done.optJSONObject(i);

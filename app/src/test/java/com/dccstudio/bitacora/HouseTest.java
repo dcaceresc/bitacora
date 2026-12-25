@@ -102,4 +102,98 @@ public class HouseTest {
             assertEquals(2,last.getJSONArray("tasks").getJSONObject(0).getInt("days"));
         }
     }
+
+    @Test public void guestAssignsToAllWithoutSeeingCredentialsOrOtherTasks() throws Exception {
+        JSONObject home=House.create("Casa","Sol");
+        String ana=House.invite(home,"Ana"), leo=House.invite(home,"Leo");
+        House.assign(home,leo,"Privada",future);
+        JSONObject local=House.sync(home,ana,new JSONArray());
+        JSONObject choices=House.recipients(local);
+        assertEquals(3,choices.length());
+        String recipient=null;
+        for (var refs=choices.keys(); refs.hasNext();) {
+            String ref=refs.next();
+            if ("Leo".equals(choices.getString(ref))) {
+                recipient=ref;
+                break;
+            }
+        }
+        assertNotNull(recipient);
+        assertNotEquals(leo,recipient);
+        House.propose(local,recipient,"Riego",future,7);
+        House.propose(local,"host","Compra",future,0);
+        House.propose(local,House.OWNER,"Leer",future,1);
+        assertEquals(1,local.getJSONArray("tasks").length());
+        JSONArray sent=House.proposals(local);
+        House.sync(home,ana,new JSONArray(),sent);
+        JSONObject result=House.sync(home,ana,new JSONArray(),sent);
+        House.keepPending(local,result);
+        assertEquals(0,House.proposals(result).length());
+        assertEquals(4,home.getJSONArray("tasks").length());
+        assertEquals(1,result.getJSONArray("tasks").length());
+        assertFalse(result.toString().contains("Privada"));
+        assertFalse(result.toString().contains(ana));
+        assertFalse(result.toString().contains(leo));
+        JSONObject purchase=home.getJSONArray("tasks").getJSONObject(3);
+        assertEquals("Compra",purchase.getString("title"));
+        assertEquals(House.OWNER,purchase.getString("key"));
+        JSONObject other=House.sync(home,leo,new JSONArray());
+        assertFalse(other.toString().contains(ana));
+        assertEquals(7,other.getJSONArray("tasks").getJSONObject(1).getInt("days"));
+        DriveData.validate(home,false);
+        DriveData.validate(result,true);
+    }
+
+    @Test public void offlineGuestCompletionSurvivesBackupAndOwnerIdChange() throws Exception {
+        JSONObject home=House.create("Casa","Sol");
+        String ana=House.invite(home,"Ana");
+        JSONObject local=House.sync(home,ana,new JSONArray());
+        House.propose(local,House.OWNER,"Leer",future,1);
+        local.getJSONArray("tasks").getJSONObject(0).put("done",true);
+        assertEquals(0,House.completed(local).length());
+        JSONObject backup=DriveData.backup(local,"drive",java.util.UUID.randomUUID().toString(),new JSONObject());
+        local=DriveData.restore(new JSONObject(backup.toString()));
+        House.assign(home,House.OWNER,"Otra",future);
+        JSONObject result=House.sync(home,ana,House.completed(local),House.proposals(local));
+        assertEquals(2,result.getJSONArray("tasks").getJSONObject(0).getInt("id"));
+        assertTrue(result.getJSONArray("tasks").getJSONObject(0).getBoolean("done"));
+        assertFalse(home.getJSONArray("tasks").getJSONObject(0).getBoolean("done"));
+    }
+
+    @Test public void guestCannotForgeCompletionOrEditAnotherPersonsTask() throws Exception {
+        JSONObject home=House.create("Casa","Sol");
+        String ana=House.invite(home,"Ana");
+        JSONObject local=House.sync(home,ana,new JSONArray());
+        House.propose(local,"host","Compra",future,0);
+        JSONArray sent=House.proposals(local);
+        sent.getJSONObject(0).put("done",true).put("id",55);
+        House.sync(home,ana,new JSONArray(),sent);
+        sent.getJSONObject(0).put("title","Cambio");
+        House.sync(home,ana,new JSONArray().put(1),sent);
+        JSONObject task=home.getJSONArray("tasks").getJSONObject(0);
+        assertEquals(1,task.getInt("id"));
+        assertEquals("Compra",task.getString("title"));
+        assertFalse(task.getBoolean("done"));
+        HomeAccess.remove(home,"",ana);
+        assertThrows(SecurityException.class,()->House.sync(home,ana,new JSONArray(),sent));
+    }
+
+    @Test public void pendingTasksStayUntilAcknowledged() throws Exception {
+        JSONObject home=House.create("Casa","Sol");
+        String ana=House.invite(home,"Ana");
+        String channel=java.util.UUID.randomUUID().toString();
+        JSONObject old=DriveData.assignments(home,ana,channel);
+        JSONObject local=House.sync(home,ana,new JSONArray());
+        House.propose(local,"host","Compra",future,0);
+        House.propose(local,House.OWNER,"Riego",future,7);
+        JSONObject replies=DriveData.replies(channel,local);
+        JSONObject stale=DriveData.merge(local,old,replies,System.currentTimeMillis());
+        assertEquals(2,House.proposals(stale).length());
+        DriveData.receive(home,ana,channel,replies);
+        DriveData.receive(home,ana,channel,replies);
+        JSONObject fresh=DriveData.merge(stale,DriveData.assignments(home,ana,channel),replies,System.currentTimeMillis());
+        assertEquals(2,home.getJSONArray("tasks").length());
+        assertEquals(0,House.proposals(fresh).length());
+        assertEquals(1,fresh.getJSONArray("tasks").length());
+    }
 }
