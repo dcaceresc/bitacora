@@ -12,6 +12,7 @@ final class House {
 
     static JSONObject create(String name, String owner) throws JSONException {
         JSONObject home=view(name,owner);
+        HomeAccess.ensure(home);
         return home;
     }
 
