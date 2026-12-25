@@ -31,30 +31,35 @@ public final class MainActivity extends Activity {
     private String status = "";
     private final SimpleDateFormat date = new SimpleDateFormat("EEE d MMM · HH:mm", new Locale("es","CL"));
 
-    private int dp(int n) { return Math.round(getResources().getDisplayMetrics().density * n); }
+    Palette colors=new Palette(Palette.Mode.SYSTEM,false);
+    private int tab;
+    private java.time.LocalDate selected=java.time.LocalDate.now();
+    private final Agenda agenda=new Agenda(this);
+    void go(int page) { tab=page; render(); }
+    int dp(int n) { return Math.round(getResources().getDisplayMetrics().density * n); }
 
-    private GradientDrawable bg(int color) {
+    GradientDrawable bg(int color) {
         GradientDrawable d = new GradientDrawable();
         d.setCornerRadius(dp(18));
         d.setColor(color);
         return d;
     }
 
-    private LinearLayout column() {
+    LinearLayout column() {
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(dp(20), dp(16), dp(20), dp(16));
         return v;
     }
 
-    private <T extends View> T add(LinearLayout parent, T v, int gap) {
+    <T extends View> T add(LinearLayout parent, T v, int gap) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2);
         p.topMargin = dp(gap);
         parent.addView(v,p);
         return v;
     }
 
-    private TextView label(LinearLayout parent, String s, int size, int color) {
+    TextView label(LinearLayout parent, String s, int size, int color) {
         TextView t = add(parent, new TextView(this), 6);
         t.setText(s);
         t.setTextColor(color);
@@ -63,19 +68,21 @@ public final class MainActivity extends Activity {
         return t;
     }
 
-    private Button button(LinearLayout parent, String s, boolean primary, Runnable action) {
+    Button button(LinearLayout parent, String s, boolean primary, Runnable action) {
         Button b = add(parent, new Button(this), 12);
         b.setText(s);
         b.setAllCaps(false);
         b.setMinHeight(dp(50));
-        b.setBackground(bg(primary ? GREEN : PALE));
-        b.setTextColor(primary ? WHITE : GREEN);
+        b.setBackground(bg(primary ? colors.accent : colors.tint));
+        b.setTextColor(primary ? colors.onAccent : colors.accent);
         b.setOnClickListener(v -> action.run());
         return b;
     }
 
-    private EditText input(LinearLayout parent, String hint, int length) {
+    EditText input(LinearLayout parent, String hint, int length) {
         EditText e = add(parent, new EditText(this), 10);
+        e.setTextColor(colors.text);
+        e.setHintTextColor(colors.muted);
         e.setSingleLine();
         e.setHint(hint);
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(length)});
@@ -286,38 +293,206 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void assign(JSONObject members) {
-        LinearLayout body = column();
-        EditText title = input(body,"¿Qué hay que hacer?",140);
-        List<String> keys = new ArrayList<>(), names = new ArrayList<>();
-        members.keys().forEachRemaining(k -> {
-            keys.add(k);
-            names.add(members.optString(k)+(House.OWNER.equals(k) ? " (yo)" : ""));
-        });
-        Spinner people = add(body,new Spinner(this),12);
-        people.setMinimumHeight(dp(48));
-        people.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
-        Calendar when = Calendar.getInstance();
-        when.add(Calendar.HOUR_OF_DAY,1);
-        when.set(Calendar.SECOND,0);
-        when.set(Calendar.MILLISECOND,0);
-        label(body,"Recordar el",14,MUTED);
-        Button picker = button(body,date.format(when.getTime()),false,() -> {});
-        picker.setOnClickListener(v -> new DatePickerDialog(this,(d,y,m,day) ->
-            new TimePickerDialog(this,(clock,h,min) -> {
-                when.set(y,m,day,h,min);
-                picker.setText(date.format(when.getTime()));
-            },when.get(Calendar.HOUR_OF_DAY),when.get(Calendar.MINUTE),true).show(),
-            when.get(Calendar.YEAR),when.get(Calendar.MONTH),when.get(Calendar.DAY_OF_MONTH)).show());
-        form("Nueva tarea",body,"Asignar",() -> {
-            JSONObject h = Store.read(this);
-            House.assign(h,keys.get(people.getSelectedItemPosition()),value(title),when.getTimeInMillis());
-            Store.save(this,h);
-            render();
+    void confirm(String title,String text,String ok,Runnable action) {
+        LinearLayout body=column();
+        label(body,text,16,colors.muted);
+        button(body,ok,true,() -> { go(tab); action.run(); });
+        new AlertDialog.Builder(this).setTitle(title).setView(body).show();
+    }
+
+    void reassign(JSONObject task) {
+        JSONObject house=Store.read(this);
+        if (house==null || !house.has("directory")) return;
+        String owner=house.optJSONObject("directory").optString("host","el dueño");
+        confirm("El responsable ya no está en el hogar",
+                "Puedes enviar «"+task.optString("title")+"» a "+owner+".","Asignar a "+owner,() -> {
+            synchronized (Store.class) {
+                try {
+                    JSONObject h=Store.read(this);
+                    if (h==null || code().isEmpty() || !h.has("outgoing")) return;
+                    JSONArray outgoing=h.getJSONArray("outgoing");
+                    for (int i=0;i<outgoing.length();i++) {
+                        JSONObject t=outgoing.getJSONObject(i);
+                        if (task.optString("request").equals(t.optString("request"))) t.put("key","host");
+                    }
+                    Store.save(this,h);
+                    render();
+                } catch (JSONException e) { message("No se pudo reasignar la tarea."); }
+            }
         });
     }
 
-    private void complete(int id) {
+    void assign(JSONObject members,JSONObject original,java.time.LocalDate day) {
+        LinearLayout body=column();
+        label(body,"Tarea",14,colors.muted);
+        EditText title=input(body,"¿Qué hay que hacer?",140);
+        if (original!=null) title.setText(original.optString("title"));
+        List<String> keys=new ArrayList<>();
+        RadioGroup people=new RadioGroup(this);
+        if (original==null) {
+            label(body,"Responsable",14,colors.muted);
+            add(body,people,4);
+            members.keys().forEachRemaining(key -> {
+                keys.add(key);
+                radio(people,members.optString(key)+(House.OWNER.equals(key)?" (yo)":"host".equals(key)?" (dueño)":""));
+            });
+            people.check(people.getChildAt(0).getId());
+        } else {
+            label(body,"Responsable · "+members.optString(original.optString("key")),15,colors.muted);
+        }
+
+        java.time.ZoneId zone=java.time.ZoneId.systemDefault();
+        java.time.LocalDateTime initial=original==null ?
+                (day.equals(java.time.LocalDate.now()) ? java.time.LocalDateTime.now().plusHours(1) : day.atTime(9,0))
+                : java.time.Instant.ofEpochMilli(original.optLong("due")).atZone(zone).toLocalDateTime();
+        java.time.LocalDate[] chosen={initial.toLocalDate()};
+        java.time.format.DateTimeFormatter format=java.time.format.DateTimeFormatter.ofPattern(
+                "EEE d MMM yyyy",new Locale("es","CL"));
+        TextView dateLabel=label(body,"Fecha del aviso",14,colors.muted);
+        Button dateButton=button(body,format.format(chosen[0]),false,() -> {});
+        CalendarView picker=add(body,new CalendarView(this),6);
+        picker.setFirstDayOfWeek(Calendar.MONDAY);
+        picker.setDate(initial.atZone(zone).toInstant().toEpochMilli());
+        picker.setVisibility(View.GONE);
+        dateButton.setOnClickListener(v -> picker.setVisibility(picker.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+        label(body,"Hora del aviso · 24 horas",14,colors.muted);
+        LinearLayout time=add(body,new LinearLayout(this),4);
+        EditText hour=timePart(time,"Hora",initial.getHour());
+        TextView colon=new TextView(this);
+        colon.setText(":");
+        colon.setTextSize(21);
+        time.addView(colon);
+        EditText minute=timePart(time,"Minutos",initial.getMinute());
+        label(body,"Repetición",14,colors.muted);
+        RadioGroup repeat=add(body,new RadioGroup(this),4);
+        for(String option:new String[]{"No se repite","Todos los días","Cada semana","Cada X días"})
+            radio(repeat,option);
+        RadioGroup weekdays=add(body,new RadioGroup(this),4);
+        weekdays.setPadding(dp(16),0,0,0);
+        for (java.time.DayOfWeek weekday:java.time.DayOfWeek.values())
+            radio(weekdays,Schedule.weekdayLabel(weekday));
+        weekdays.check(weekdays.getChildAt(chosen[0].getDayOfWeek().getValue()-1).getId());
+        TextView preview=label(body,"",15,colors.accent);
+        EditText interval=input(body,"Número de días (1 a 3650)",4);
+        interval.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        int days=original==null?0:original.optInt("days");
+        int position=days==0?0:days==1?1:days==7?2:3;
+        if (position==3) interval.setText(String.valueOf(days));
+        java.util.function.Supplier<java.time.LocalDateTime> scheduledTime=() -> {
+            java.time.LocalTime clock=java.time.LocalTime.of(number(hour,0,23,"Hora entre 00 y 23."),
+                    number(minute,0,59,"Minutos entre 00 y 59."));
+            java.time.LocalDateTime requested=chosen[0].atTime(clock);
+            if (repeat.getCheckedRadioButtonId()!=repeat.getChildAt(2).getId()) return requested;
+            int index=weekdays.indexOfChild(weekdays.findViewById(weekdays.getCheckedRadioButtonId()));
+            java.time.DayOfWeek weekday=java.time.DayOfWeek.of(index+1);
+            // A title-only edit must preserve the current completion and series anchor.
+            if (days==7 && requested.equals(initial.withSecond(0).withNano(0)) && weekday==initial.getDayOfWeek())
+                return requested;
+            return Schedule.weeklyStart(chosen[0],clock,weekday,java.time.LocalDateTime.now(zone));
+        };
+        Runnable updatePreview=() -> {
+            if (weekdays.getVisibility()!=View.VISIBLE) return;
+            try {
+                preview.setText("Fecha programada · "+format.format(scheduledTime.get()));
+            } catch (IllegalArgumentException invalid) {
+                preview.setText("Revisa la hora del aviso.");
+            }
+        };
+        android.text.TextWatcher clockWatcher=new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(android.text.Editable s) { updatePreview.run(); }
+        };
+        hour.addTextChangedListener(clockWatcher);
+        minute.addTextChangedListener(clockWatcher);
+        picker.setOnDateChangeListener((v,y,m,d) -> {
+            chosen[0]=java.time.LocalDate.of(y,m+1,d);
+            dateButton.setText(format.format(chosen[0]));
+            picker.setVisibility(View.GONE);
+            updatePreview.run();
+        });
+        weekdays.setOnCheckedChangeListener((group,id) -> updatePreview.run());
+        repeat.setOnCheckedChangeListener((group,id) -> {
+            boolean weekly=id==repeat.getChildAt(2).getId();
+            dateLabel.setText(weekly?"Repetir a partir de":"Fecha del aviso");
+            weekdays.setVisibility(weekly?View.VISIBLE:View.GONE);
+            preview.setVisibility(weekly?View.VISIBLE:View.GONE);
+            interval.setVisibility(id==repeat.getChildAt(3).getId()?View.VISIBLE:View.GONE);
+            updatePreview.run();
+        });
+        repeat.check(repeat.getChildAt(position).getId());
+        if (days>0) label(body,"Los cambios de fecha o frecuencia se aplican a toda la serie.",14,colors.muted);
+        form(original==null?"Nueva tarea":"Editar tarea",body,original==null?"Asignar":"Guardar cambios",() -> {
+            int every=switch(repeat.indexOfChild(repeat.findViewById(repeat.getCheckedRadioButtonId()))) {
+                case 1 -> 1;
+                case 2 -> 7;
+                case 3 -> number(interval,1,3650,"Indica entre 1 y 3650 días.");
+                default -> 0;
+            };
+            java.time.LocalDateTime localTime=scheduledTime.get();
+            if (zone.getRules().getValidOffsets(localTime).isEmpty())
+                throw new IllegalArgumentException("Esa hora no existe por el cambio de horario.");
+            long due=localTime.atZone(zone).toInstant().toEpochMilli();
+            JSONObject h=Store.read(this);
+            if (original==null) {
+                String key=keys.get(people.indexOfChild(people.findViewById(people.getCheckedRadioButtonId())));
+                if (h==null) throw new IllegalArgumentException("El hogar ya no está disponible.");
+                if (code().isEmpty()) House.assign(h,key,value(title),due,every);
+                else {
+                    House.propose(h,key,value(title),due,every);
+                    message("Tarea guardada. Se enviará al sincronizar con el dueño.");
+                }
+            } else {
+                int id=original.getInt("id");
+                JSONObject current=h.getJSONArray("tasks").getJSONObject(id-1);
+                if (current.optInt("revision")!=original.optInt("revision") ||
+                        current.optLong("due")!=original.optLong("due"))
+                    throw new IllegalArgumentException("La tarea cambió. Vuelve a abrirla.");
+                if (initial.withSecond(0).withNano(0).equals(localTime)) due=original.getLong("due");
+                House.edit(h,id,value(title),due,every);
+            }
+            Store.save(this,h);
+            if (tab==2) selected=localTime.toLocalDate();
+            if (tab==0 && !localTime.toLocalDate().equals(java.time.LocalDate.now())) {
+                selected=localTime.toLocalDate();
+                tab=2;
+            }
+            render();
+            if (SyncJob.wifiCode(code()) && !polling) connect(code(),true);
+        });
+    }
+
+    private void radio(RadioGroup group,String text) {
+        RadioButton option=new RadioButton(this);
+        option.setId(View.generateViewId());
+        option.setText(text);
+        option.setTextColor(colors.text);
+        option.setMinHeight(dp(46));
+        group.addView(option);
+    }
+
+    private EditText timePart(LinearLayout row,String description,int value) {
+        EditText field=new EditText(this);
+        field.setTextColor(colors.text);
+        field.setContentDescription(description);
+        field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2)});
+        field.setText(String.format(Locale.ROOT,"%02d",value));
+        field.setSelectAllOnFocus(true);
+        field.setGravity(Gravity.CENTER);
+        row.addView(field,new LinearLayout.LayoutParams(0,-2,1));
+        return field;
+    }
+
+    private int number(EditText field,int min,int max,String error) {
+        try {
+            int parsed=Integer.parseInt(field.getText().toString());
+            if (parsed>=min && parsed<=max) return parsed;
+        } catch (NumberFormatException ignored) {}
+        throw new IllegalArgumentException(error);
+    }
+
+    void complete(int id,long due,int revision) {
         if (busy) return;
         synchronized (Store.class) {
             try {
@@ -325,14 +500,19 @@ public final class MainActivity extends Activity {
                 JSONArray tasks = h.getJSONArray("tasks");
                 for (int i = 0; i < tasks.length(); i++) {
                     JSONObject t = tasks.getJSONObject(i);
-                    if (t.getInt("id") == id && House.OWNER.equals(t.getString("key")))
-                        t.put("done",true);
+                    if (t.getInt("id")==id && House.OWNER.equals(t.getString("key")))
+                        House.finish(t,due,revision,System.currentTimeMillis());
                 }
                 Store.save(this,h);
             } catch (JSONException e) { message("No se pudo completar la tarea."); }
         }
-        if (code().isEmpty()) render();
-        else sync(code());
+        if (SyncJob.wifiCode(code())) sync(code());
+        else render();
+    }
+
+    void selectDay(java.time.LocalDate day) {
+        selected=day;
+        render();
     }
 
     private void render() {
@@ -360,45 +540,21 @@ public final class MainActivity extends Activity {
                             .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
         }
         if (owner) {
-            button(page,"+   Asignar tarea",true,() -> assign(members));
             button(page,"Reconectar Wi-Fi",false,this::host);
         } else if (!busy) {
             button(page,"Sincronizar ahora",true,() -> sync(code()));
         }
 
-        JSONArray tasks = h.optJSONArray("tasks");
-        List<JSONObject> sorted = new ArrayList<>();
-        int pending = 0;
-        for (int i=0;i<tasks.length();i++) {
-            JSONObject t = tasks.optJSONObject(i);
-            sorted.add(t);
-            if (!t.optBoolean("done")) pending++;
-        }
-        sorted.sort(Comparator.comparing((JSONObject t) -> t.optBoolean("done"))
-                .thenComparingLong(t -> t.optLong("due")));
         if (owner) {
             label(page,"ID del hogar · "+HomeAccess.display(h.optString("homeId")),16,GREEN);
             label(page,"Código de acceso · "+HomeAccess.display(h.optString("access")),16,GREEN);
         }
 
-        label(page,"Pendientes · "+pending,21,INK).setPadding(0,dp(18),0,0);
-        if (pending == 0) label(page,"Todo al día",16,MUTED);
-        int i = 0;
-        for (JSONObject t : sorted) {
-            if (i++ == pending) label(page,"Hechas · "+(sorted.size()-pending),21,INK)
-                    .setPadding(0,dp(18),0,0);
-            LinearLayout card = add(page,column(),12);
-            card.setBackground(bg(WHITE));
-            String key = t.optString("key");
-            boolean done = t.optBoolean("done");
-            long due = t.optLong("due");
-            boolean late = !done && due <= System.currentTimeMillis();
-            label(card,members.optString(key),13,GREEN);
-            label(card,t.optString("title"),19,done ? MUTED : INK);
-            label(card,(done ? "Hecha · " : late ? "Vencida · " : "")+date.format(new Date(due)),
-                    15,late ? 0xffa23c20 : MUTED);
-            if (!busy && !done && House.OWNER.equals(key))
-                button(card,"Marcar como hecha",false,() -> complete(t.optInt("id")));
+        LinearLayout tabs=add(page,new LinearLayout(this),8);
+        for (String title:new String[]{"Home","Tareas","Calendario"}) {
+            int index=tabs.getChildCount();
+            button(tabs,title,tab==index,() -> go(index)).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         }
+        nextRender=agenda.show(page,h,tab,selected,owner,status,busy);
     }
 }
